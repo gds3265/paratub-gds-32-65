@@ -1,5 +1,5 @@
-/* Paratuberculose GDS 32-65 v1.2.107 — PWA multi-support */
-const APP_VERSION='1.2.107';
+/* Paratuberculose GDS 32-65 v1.2.108 — PWA multi-support */
+const APP_VERSION='1.2.108';
 const DB_NAME='ptb_gds_32_65';
 const DB_VERSION=1;
 const STORES=['herds','campaigns','nonnegatives','descendants','introductions','animals','analysisLots','analysisTreatments','meta'];
@@ -1483,7 +1483,7 @@ async function importExcel(file){if(!window.XLSX)throw new Error('Bibliothèque 
   for(const [s,arr] of [['herds',herds],['campaigns',campaigns],['nonnegatives',nns],['descendants',desc],['introductions',intro],['animals',animals]]){await db.clear(s);await db.bulkPut(s,arr)}
   const camp=pick(sheetObjects(w,'PARAMETRES')[1]||{},'Valeur')||currentCampaignDefault(); if(/^\d{4}\/\d{4}$/.test(camp))await setMeta('currentCampaign',camp);
 }
-function parseDelimited(text){const lines=text.replace(/^\uFEFF/,'').split(/\r?\n/).filter(x=>x.trim());if(!lines.length)return[];const sep=(lines[0].match(/;/g)||[]).length>(lines[0].match(/,/g)||[]).length?';':',';const parseLine=line=>{const out=[];let cur='',q=false;for(let i=0;i<line.length;i++){const ch=line[i];if(ch==='"'){if(q&&line[i+1]==='"'){cur+='"';i++}else q=!q}else if(ch===sep&&!q){out.push(cur);cur=''}else cur+=ch}out.push(cur);return out.map(v=>v.replace(/^="(.*)"$/,'$1').trim())};const headers=parseLine(lines[0]);return lines.slice(1).map(l=>{const a=parseLine(l),o={};headers.forEach((h,i)=>o[h]=a[i]??'');return o})}
+function parseDelimited(text){const lines=text.replace(/^\uFEFF/,'').split(/\r?\n/).filter(x=>x.trim());if(!lines.length)return[];const sep=(lines[0].match(/;/g)||[]).length>(lines[0].match(/,/g)||[]).length?';':',';const parseLine=line=>{const out=[];let cur='',q=false;for(let i=0;i<line.length;i++){const ch=line[i];if(ch==='"'){if(q&&line[i+1]==='"'){cur+='"';i++}else q=!q}else if(ch===sep&&!q){out.push(cur);cur=''}else cur+=ch}out.push(cur);return out.map(v=>{let x=String(v??'').trim();x=x.replace(/^="(.*)"$/,'$1');if(/^=[^=]/.test(x))x=x.slice(1).trim();return x})};const headers=parseLine(lines[0]);return lines.slice(1).map(l=>{const a=parseLine(l),o={};headers.forEach((h,i)=>o[h]=a[i]??'');return o})}
 async function rowsFromAnyFile(file){if(/\.xlsx?$/i.test(file.name)){if(!window.XLSX)throw new Error('Bibliothèque Excel indisponible');const data=await readFile(file),w=XLSX.read(data,{type:'array',cellDates:true});return XLSX.utils.sheet_to_json(w.Sheets[w.SheetNames[0]],{defval:''})}return parseDelimited(await file.text())}
 
 function normalizedRowObject(r){const out={};for(const [k,v] of Object.entries(r||{}))out[norm(k).replace(/[^a-z0-9]+/g,' ')]=v;return out}
@@ -4894,3 +4894,9 @@ views.memo=function(){return memoViewHTML()};
 - L'analyse remonte alors immédiatement dans « À traiter ».
 - Après import, affichage d'un récapitulatif : prophylaxies importées, campagne(s), EDE, dépistés, positifs, fiches campagne créées et lignes rejetées.
 ===== fin v1.2.107 ===== */
+
+
+/* ===== v1.2.108 — compatibilité exports AGDS sous forme ="..." =====
+- Le parseur CSV retire désormais le préfixe = laissé par les exports AGDS (ex. =PTB, =S, =I, =P après lecture CSV).
+- Les imports analyses reconnaissent donc correctement les critères PTB / S / I / P.
+===== fin v1.2.108 ===== */

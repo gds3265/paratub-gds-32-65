@@ -1,4 +1,4 @@
-const CACHE='ptb-gds-v1.2.107';
+const CACHE='ptb-gds-v1.2.108';
 const BASE='/paratub-gds-32-65/';
 const CORE=[
   BASE,
