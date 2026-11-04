@@ -108,3 +108,15 @@
 .herd-nav-identity{display:flex;flex-direction:column;gap:1px;margin-right:8px;padding:5px 10px;background:#fff;border:1px solid var(--line);border-radius:9px;min-width:190px;box-shadow:0 1px 4px rgba(0,0,0,.04)}
 .herd-nav-identity strong{font-size:13px;line-height:1.15}.herd-nav-identity span{font-size:11px;color:var(--muted);font-weight:700}
 @media(max-width:900px){.herd-nav-identity{min-width:150px}}
+
+
+/* v1.2.111 — priorités file de traitement */
+.priority-item.ptb-guarantee-positive{background:#fff2f2;border-color:#efb8b8}.priority-item.ptb-guarantee-positive .priority-bar{background:#c62828}
+.priority-item.ptb-assain-positive{background:#fff6e8;border-color:#f1c58b}.priority-item.ptb-assain-positive .priority-bar{background:#ef6c00}
+.priority-item.ptb-guarantee-negative{background:#fffbea;border-color:#e7d27a}.priority-item.ptb-guarantee-negative .priority-bar{background:#f9a825}
+.priority-item.ptb-assain-negative{background:#f1faef;border-color:#b9dcb5}.priority-item.ptb-assain-negative .priority-bar{background:#9ccc65}
+.priority-item.ptb-sigal-check .priority-bar{background:#78909c}
+.badge.orange{background:#ffe0b2;color:#9a4d00}.badge.yellow{background:#fff3bf;color:#725b00}.badge.green{background:#dff2d9;color:#2e6b2f}
+.priority-mode-label{font-size:11px;font-weight:800;color:var(--muted)}
+.priority-legend-v111{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}.legend-chip{font-size:11px;font-weight:800;padding:5px 8px;border-radius:999px;border:1px solid var(--line)}
+.legend-chip.guarantee-positive{background:#fff2f2;border-color:#efb8b8}.legend-chip.assain-positive{background:#fff6e8;border-color:#f1c58b}.legend-chip.guarantee-negative{background:#fffbea;border-color:#e7d27a}.legend-chip.assain-negative{background:#f1faef;border-color:#b9dcb5}
