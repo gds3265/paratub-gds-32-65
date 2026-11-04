@@ -1,5 +1,5 @@
-/* Paratuberculose GDS 32-65 v1.2.111 — PWA multi-support */
-const APP_VERSION='1.2.111';
+/* Paratuberculose GDS 32-65 v1.2.110 — PWA multi-support */
+const APP_VERSION='1.2.110';
 const DB_NAME='ptb_gds_32_65';
 const DB_VERSION=1;
 const STORES=['herds','campaigns','nonnegatives','descendants','introductions','animals','analysisLots','analysisTreatments','meta'];
@@ -978,7 +978,7 @@ function bindViewLegacy(){
   if($('#btnEditHerd')) $('#btnEditHerd').onclick=()=>openHerdEdit(state.selectedHerd);$$('[data-edit-reimbursement]').forEach(b=>b.onclick=e=>{e.preventDefault();e.stopPropagation();openReimbursementForm(b.dataset.editReimbursement||state.selectedHerd)});
   if($('#btnAddStatusEvent')) $('#btnAddStatusEvent').onclick=()=>openStatusEventForm(state.selectedHerd,-1);
   $$('.edit-status-event').forEach(b=>b.onclick=()=>openStatusEventForm(state.selectedHerd,Number(b.dataset.idx)));
-  if($('#btnAddAnalysisForHerd')) $('#btnAddAnalysisForHerd').onclick=()=>openAnalysisForm(state.selectedHerd);
+  if($('#btnAddAnalysisForHerd')) $('#btnAddAnalysisForHerd').onclick=()=>openAnalysisForm(state.selectedHerd);if($('#btnImportedAnalysisLotsV1112'))$('#btnImportedAnalysisLotsV1112').onclick=()=>openImportedAnalysisLots_v1112(state.selectedHerd,state.campaign);
   $$('.edit-campaign').forEach(b=>b.onclick=e=>{e.stopPropagation();openCampaignEdit(b.dataset.campaignId)});
   if($('#backToHerds')) $('#backToHerds').onclick=()=>{state.view='herds';render()};
   if($('#saveCampaign')) $('#saveCampaign').onclick=async()=>{await changeActiveCampaign($('#settingCampaign').value.trim())};
@@ -1259,7 +1259,7 @@ function bindView(){
   if($('#btnEditHerd')) $('#btnEditHerd').onclick=()=>openHerdEdit(state.selectedHerd);
   if($('#btnAddStatusEvent')) $('#btnAddStatusEvent').onclick=()=>openStatusEventForm(state.selectedHerd,-1);
   $$('.edit-status-event').forEach(b=>b.onclick=()=>openStatusEventForm(state.selectedHerd,Number(b.dataset.idx)));
-  if($('#btnAddAnalysisForHerd')) $('#btnAddAnalysisForHerd').onclick=()=>openAnalysisForm(state.selectedHerd);
+  if($('#btnAddAnalysisForHerd')) $('#btnAddAnalysisForHerd').onclick=()=>openAnalysisForm(state.selectedHerd);if($('#btnImportedAnalysisLotsV1112'))$('#btnImportedAnalysisLotsV1112').onclick=()=>openImportedAnalysisLots_v1112(state.selectedHerd,state.campaign);
   $$('.edit-campaign').forEach(b=>b.onclick=e=>{e.stopPropagation();openCampaignEdit(b.dataset.campaignId)});
   if($('#backToHerds')) $('#backToHerds').onclick=()=>{state.view='herds';render()};
   if($('#saveCampaign')) $('#saveCampaign').onclick=async()=>{await changeActiveCampaign($('#settingCampaign').value.trim())};
@@ -1719,16 +1719,45 @@ async function importTrackingFile(file,kind){
 }
 
 async function importAnimals(file,dept){const text=await file.text(),rows=parseDelimited(text);const arr=rows.map((r,i)=>{const animalId=digits(pick(r,'Identifiant bovin'));if(!animalId)return null;const exitDate=parseFrenchDate(pick(r,'Date sortie'));const code=pick(r,'Cause de sortie');const cm={E:'Élevage',B:'Boucherie',M:'Mort',H:'Héritage',C:'Autoconsommation'};return{id:key(dept,animalId),dept,animalId,motherId:digits(pick(r,'Numéro mère')),ede:digits(pick(r,'Exploitation')),birthDate:parseFrenchDate(pick(r,'Date naissance')),exitDate,presence:exitDate?'Sorti':'Présent',exitCause:cm[code]||code,workNo:pick(r,'Numéro travail'),name:pick(r,'Nom'),sex:pick(r,'Sexe'),raw:r}}).filter(Boolean);const old=state.animals.filter(a=>Number(a.dept)!==dept);await db.clear('animals');await db.bulkPut('animals',[...old,...arr])}
+function ctrlProphyLotMatchKey_v1113(x){
+  return `${String(x?.ede||'')}|${String(x?.campaign||'')}|${dateISO(x?.sampleDate||'')}|${num(x?.importedTested??x?.tested)}|${num(x?.importedPositive??x?.positive)}`;
+}
+async function syncCampaignAnalysisTotals_v1113(ede,campaign){
+  const lots=state.analysisLots.filter(x=>String(x.ede)===String(ede)&&String(x.campaign)===String(campaign)&&!isOutOfProphy(x));
+  const tested=lots.reduce((a,x)=>a+num(x.tested),0),positive=lots.reduce((a,x)=>a+num(x.positive),0),doubtful=lots.reduce((a,x)=>a+num(x.doubtful),0),hemolyzed=lots.reduce((a,x)=>a+num(x.hemolyzed),0),uninterpretable=lots.reduce((a,x)=>a+num(x.uninterpretable),0);
+  const negative=Math.max(0,tested-positive-doubtful-hemolyzed-uninterpretable),c=currentCampaignRecord(ede,campaign)||{},h=herdByEde(ede)||{};
+  const obj={...c,id:c.id||key(campaign,ede),campaign,ede,dept:Number(c.dept||h.dept||String(ede).slice(0,2)),name:c.name||h.name||'',mode:c.mode||h.mode||'',tested,positive,doubtful,negative};
+  await db.put('campaigns',obj);
+  const ix=state.campaigns.findIndex(x=>String(x.id)===String(obj.id));if(ix>=0)state.campaigns[ix]=obj;else state.campaigns.push(obj);
+}
+function openImportedAnalysisEdit_v1113(id){
+  if(!ensureWrite())return;
+  const old=state.analysisLots.find(x=>String(x.id)===String(id));if(!old)return toast('Passage importé introuvable');
+  openModal(`<h2>Modifier un passage importé</h2><p class="help">Les valeurs du fichier AGDS restent la base. Complète ici uniquement ce qui manque ou corrige un résultat connu. Aucun douteux n’est déduit automatiquement.</p><div class="form-grid"><div class="field"><label>EDE</label><input value="${esc(old.ede||'')}" readonly></div><div class="field"><label>Campagne</label><input value="${esc(old.campaign||'')}" readonly></div><div class="field"><label>Date prélèvement</label><input value="${esc(fmtDate(old.sampleDate))}" readonly></div><div class="field"><label>Nb analysés / dépistés</label><input id="ieTested" type="number" min="0" value="${esc(old.tested??0)}"></div><div class="field"><label>Nb positifs</label><input id="iePos" type="number" min="0" value="${esc(old.positive??0)}"></div><div class="field"><label>Nb douteux</label><input id="ieDoubt" type="number" min="0" value="${esc(old.doubtful??0)}"></div><div class="field"><label>Nb hémolysés</label><input id="ieHem" type="number" min="0" value="${esc(old.hemolyzed??0)}"></div><div class="field"><label>Nb ininterprétables</label><input id="ieUnint" type="number" min="0" value="${esc(old.uninterpretable??0)}"></div><div class="field"><label>Nb négatifs (calculé)</label><input id="ieNeg" readonly></div><div class="field"><label>Dossier laboratoire</label><input id="ieLab" value="${esc(old.labFile||'')}"></div><div class="field full"><label>Commentaire / complément d’information</label><textarea id="ieComment">${esc(old.comment||'')}</textarea></div></div><div class="notice"><b>Valeurs importées d’origine :</b> ${num(old.importedTested??old.tested)} dépistés · ${num(old.importedPositive??old.positive)} positifs. Les douteux/hémolysés/ininterprétables ne sont ajoutés que si tu les saisis ici.</div><div class="actions"><button class="primary" id="saveImportedAnalysisV1113">Enregistrer les modifications</button><button class="ghost" id="cancelImportedAnalysisV1113">Annuler</button></div>`);
+  const refresh=()=>{const t=num($('#ieTested').value),p=num($('#iePos').value),d=num($('#ieDoubt').value),h=num($('#ieHem').value),u=num($('#ieUnint').value);$('#ieNeg').value=Math.max(0,t-p-d-h-u)};
+  ['#ieTested','#iePos','#ieDoubt','#ieHem','#ieUnint'].forEach(s=>{const e=$(s);if(e){e.oninput=refresh;e.onchange=refresh}});refresh();
+  $('#cancelImportedAnalysisV1113').onclick=closeModal;
+  $('#saveImportedAnalysisV1113').onclick=async()=>{const tested=num($('#ieTested').value),positive=num($('#iePos').value),doubtful=num($('#ieDoubt').value),hemolyzed=num($('#ieHem').value),uninterpretable=num($('#ieUnint').value);if(positive+doubtful+hemolyzed+uninterpretable>tested)return toast('La somme des résultats non négatifs / non interprétables dépasse le nombre dépisté');const obj={...old,tested,positive,doubtful,hemolyzed,uninterpretable,negative:Math.max(0,tested-positive-doubtful-hemolyzed-uninterpretable),labFile:$('#ieLab').value.trim(),comment:$('#ieComment').value.trim(),manualCorrectionV1113:true,manualCorrectionAt:new Date().toISOString(),importedTested:old.importedTested??old.tested,importedPositive:old.importedPositive??old.positive};await db.put('analysisLots',obj);const ix=state.analysisLots.findIndex(x=>String(x.id)===String(obj.id));state.analysisLots[ix]=obj;await syncCampaignAnalysisTotals_v1113(obj.ede,obj.campaign);await touchHerd(obj.ede,'Résultats d’un passage AGDS complétés manuellement');closeModal();render();toast('Passage importé modifié')};
+}
+function importedAnalysisLotsForHerd_v1112(ede,campaign=state.campaign){
+  return state.analysisLots.filter(x=>!x.manual&&String(x.ede)===String(ede)&&String(x.campaign)===String(campaign))
+    .slice().sort((a,b)=>String(a.sampleDate||'').localeCompare(String(b.sampleDate||''))||num(a.sourceRow)-num(b.sourceRow));
+}
+function openImportedAnalysisLots_v1112(ede,campaign=state.campaign){
+  const rows=importedAnalysisLotsForHerd_v1112(ede,campaign),agg=effectiveAnalysisForHerd(ede,campaign);
+  if(!rows.length)return toast('Aucun passage importé pour cette campagne');
+  const body=rows.map((r,i)=>`<tr><td>${i+1}</td><td>${fmtDate(r.sampleDate)}</td><td>${num(r.tested)}</td><td>${num(r.negative)}</td><td>${num(r.positive)}</td><td>${num(r.doubtful)}</td><td>${num(r.hemolyzed)}</td><td>${num(r.uninterpretable)}</td><td>${esc(r.sourceType||'Import')}${r.manualCorrectionV1113?'<div class="help">Complété manuellement</div>':''}</td><td><button class="ghost imported-analysis-edit-v1113" data-analysis-id="${esc(r.id)}">Modifier</button></td></tr>`).join('');
+  openModal(`<h2>Passages importés — ${esc(campaign)}</h2><p class="help">Chaque ligne AGDS est conservée séparément. Le résumé de campagne additionne tous les passages.</p><div class="notice"><b>Total campagne :</b> ${num(agg?.tested)} dépistés · ${num(agg?.negative)} négatifs · ${num(agg?.positive)} positifs · ${num(agg?.doubtful)} douteux · <b>${num(agg?.positive)+num(agg?.doubtful)} non négatifs</b></div><div class="table-wrap"><table><thead><tr><th>Passage</th><th>Date</th><th>Dépistés</th><th>Négatifs</th><th>Positifs</th><th>Douteux</th><th>Hémolysés</th><th>Ininterprétables</th><th>Source</th><th>Action</th></tr></thead><tbody>${body}</tbody></table></div><div class="actions"><button class="primary" id="closeImportedLotsV1112">OK</button></div>`);
+  $$('.imported-analysis-edit-v1113').forEach(b=>b.onclick=()=>openImportedAnalysisEdit_v1113(b.dataset.analysisId));const b=$('#closeImportedLotsV1112');if(b)b.onclick=closeModal;
+}
 async function importCtrlProphy(file,dept){
   const text=await file.text(),rows=parseDelimited(text),rawLots=[],rejected=[];
   const groupMap=new Map();
   for(let i=0;i<rows.length;i++){
     const r=rows[i],ede=digits(pick(r,'Exploitation')),sampleDate=parseFrenchDate(pick(r,'Date prélèvement')),camp=campaignFromDate(sampleDate);
     if(!ede||!sampleDate||!camp){rejected.push({row:i+2,reason:!ede?'EDE manquant':'Date de prélèvement manquante / invalide'});continue;}
-    const h=herdByEde(ede)||{};
-    if(!isEngagedHerd(h)){rejected.push({row:i+2,reason:`EDE ${ede} non engagé — résultat ignoré`,nonEngaged:true,ede});continue;}
-    const tested=num(pick(r,'Nb analyses','Nb bovins prélevés')),positive=num(pick(r,'Nb analyses positives','Nb bovins positifs'));
-    const existing=currentCampaignRecord(ede,camp)||{};
+    const tested=num(pick(r,'Nb analyses','Nb bovins prélevés')),positive=num(pick(r,'Nb analyses positives'));
+    const h=herdByEde(ede)||{},existing=currentCampaignRecord(ede,camp)||{};
     const screening=screeningCategoryValue(existing.screeningPlanned||h.currentCampaignScreening||h.screeningPlanned||'');
     const pop24=num(pick(r,'Nb bovins +24 mois')),pop2472=num(pick(r,'Nb bovins de 24 à 72 mois'));
     const pct24=num(pick(r,'Pourcentage animaux prélevés de +24 mois')),pct2472=num(pick(r,'Pourcentage animaux prélevés de 24 à 72 mois'));
@@ -1741,7 +1770,7 @@ async function importCtrlProphy(file,dept){
     const lot={
       // Une même prophylaxie peut être réalisée en plusieurs passages, y compris le même jour.
       // On conserve donc chaque ligne AGDS comme un lot distinct ; analysisAggregate les additionne ensuite.
-      id:key('ctrlprophy',dept,ede,camp,dateISO(sampleDate),i+2),dept:Number(dept),ede:String(ede),campaign:camp,sampleDate,tested,positive,negative:Math.max(0,tested-positive),doubtful:0,hemolyzed:0,uninterpretable:0,animalsConcerned:num(pick(r,'Nb bovins prélevés'))||tested,plannedCount,plannedPopulation,lastUpdate:parseFrenchDate(pick(r,'Date maj')),labFile:'',sourceType:'CTRL_PROPHY_AGDS',sourceFile:file.name||'',sourceRow:i+2,raw:r
+      id:key('ctrlprophy',dept,ede,camp,dateISO(sampleDate),i+2),dept:Number(dept),ede:String(ede),campaign:camp,sampleDate,tested,positive,negative:Math.max(0,tested-positive),doubtful:0,hemolyzed:0,uninterpretable:0,animalsConcerned:num(pick(r,'Nb bovins prélevés'))||tested,plannedCount,plannedPopulation,lastUpdate:parseFrenchDate(pick(r,'Date maj')),labFile:'',sourceType:'CTRL_PROPHY_AGDS',sourceFile:file.name||'',sourceRow:i+2,importedTested:tested,importedPositive:positive,raw:r
     };
     rawLots.push(lot);
     const gk=`${ede}|${camp}`;
@@ -1763,26 +1792,31 @@ async function importCtrlProphy(file,dept){
     g.lastPositiveExit=parseFrenchDate(pick(r,'Date de sortie du dernier bovin positif confirmé'))||g.lastPositiveExit;
     g.name=g.name||pick(r,'Nom détenteur')||'';
   }
+  // Aucun douteux n'est déduit automatiquement : seuls les résultats explicitement importés ou saisis manuellement sont comptés.
   const campaignUpdates=[];
-  for(const g of groupMap.values()){
+  for(const g of groupMap.values()){''
     const existing=g.existing||{},h=g.h||{};
-    campaignUpdates.push({...existing,id:existing.id||key(g.camp,g.ede),campaign:g.camp,ede:g.ede,dept:Number(dept),name:h.name||g.name||existing.name||'',mode:h.mode||existing.mode||'',protocol:g.protocol||existing.protocol||'1 bis',screeningPlanned:existing.screeningPlanned||g.plannedPopulation||'',plannedCount:g.plannedCount,plannedPopulation:g.plannedPopulation,tested:g.tested,negative:Math.max(0,g.tested-g.positive),positive:g.positive,doubtful:num(existing.doubtful),campaignDate:[...rawLots.filter(x=>x.ede===g.ede&&x.campaign===g.camp).map(x=>x.sampleDate)].sort().slice(-1)[0]||'',status:g.qual||existing.status||'',qualificationPtbAgds:g.qual,qualificationPtbDate:g.qualDate,qualificationPtbComment:g.qualComment,contractAgds:g.contract,contractStartDate:g.contractStart,assainissementAgds:g.assainissement,controlProphyUpdateDate:g.updateDate,controlProphyNbBovinsPreleves:g.nbPreleves,controlProphyPop24:g.pop24,controlProphyPct24:g.pct24,controlProphyPop2472:g.pop2472,controlProphyPct2472:g.pct2472,controlProphyIntroNonControlees:g.introNonControlees,controlProphyIntro18NonControlees:g.intro18NonControlees,controlProphyIntro18Recontrole:g.intro18Recontrole,controlProphyNbNonSeronegatifs:g.nonSeronegatifs,controlProphyExcludedTotal:g.excludedTotal,controlProphyExcludedIntro:g.excludedIntro,controlProphyConfirmedPositive:g.confirmedPositive,controlProphyLastPositiveExit:g.lastPositiveExit,controlProphySource:file.name||'',controlProphyLotCount:rawLots.filter(x=>x.ede===g.ede&&x.campaign===g.camp).length});
+    campaignUpdates.push({...existing,id:existing.id||key(g.camp,g.ede),campaign:g.camp,ede:g.ede,dept:Number(dept),name:h.name||g.name||existing.name||'',mode:h.mode||existing.mode||'',protocol:g.protocol||existing.protocol||'1 bis',screeningPlanned:existing.screeningPlanned||g.plannedPopulation||'',plannedCount:g.plannedCount,plannedPopulation:g.plannedPopulation,tested:g.tested,negative:Math.max(0,g.tested-g.positive),positive:g.positive,doubtful:0,campaignDate:[...rawLots.filter(x=>x.ede===g.ede&&x.campaign===g.camp).map(x=>x.sampleDate)].sort().slice(-1)[0]||'',status:g.qual||existing.status||'',qualificationPtbAgds:g.qual,qualificationPtbDate:g.qualDate,qualificationPtbComment:g.qualComment,contractAgds:g.contract,contractStartDate:g.contractStart,assainissementAgds:g.assainissement,controlProphyUpdateDate:g.updateDate,controlProphyNbBovinsPreleves:g.nbPreleves,controlProphyPop24:g.pop24,controlProphyPct24:g.pct24,controlProphyPop2472:g.pop2472,controlProphyPct2472:g.pct2472,controlProphyIntroNonControlees:g.introNonControlees,controlProphyIntro18NonControlees:g.intro18NonControlees,controlProphyIntro18Recontrole:g.intro18Recontrole,controlProphyNbNonSeronegatifs:g.nonSeronegatifs,controlProphyExcludedTotal:g.excludedTotal,controlProphyExcludedIntro:g.excludedIntro,controlProphyConfirmedPositive:g.confirmedPositive,controlProphyLastPositiveExit:g.lastPositiveExit,controlProphySource:file.name||'',controlProphyLotCount:rawLots.filter(x=>x.ede===g.ede&&x.campaign===g.camp).length});
   }
   if(campaignUpdates.length)await db.bulkPut('campaigns',campaignUpdates);
   const importedCampaigns=[...new Set(rawLots.map(x=>x.campaign))];
+  // Réappliquer les compléments manuels déjà saisis sur le même passage lors d'un nouvel import.
+  const corrections=new Map(state.analysisLots.filter(x=>x.sourceType==='CTRL_PROPHY_AGDS'&&x.manualCorrectionV1113).map(x=>[ctrlProphyLotMatchKey_v1113(x),x]));
+  for(const lot of rawLots){const old=corrections.get(ctrlProphyLotMatchKey_v1113(lot));if(old){lot.tested=num(old.tested);lot.positive=num(old.positive);lot.doubtful=num(old.doubtful);lot.hemolyzed=num(old.hemolyzed);lot.uninterpretable=num(old.uninterpretable);lot.negative=Math.max(0,lot.tested-lot.positive-lot.doubtful-lot.hemolyzed-lot.uninterpretable);lot.labFile=old.labFile||'';lot.comment=old.comment||'';lot.manualCorrectionV1113=true;lot.manualCorrectionAt=old.manualCorrectionAt||new Date().toISOString();}}
   // Le fichier Contrôle prophylaxie est un instantané : pour les campagnes présentes dans ce nouvel export,
   // on remplace les anciens lots CTRL_PROPHY du département par toutes les lignes du fichier courant.
   const keep=state.analysisLots.filter(x=>!(Number(x.dept)===Number(dept)&&x.sourceType==='CTRL_PROPHY_AGDS'&&importedCampaigns.includes(String(x.campaign))));
   await db.clear('analysisLots');if(keep.length||rawLots.length)await db.bulkPut('analysisLots',[...keep,...rawLots]);
   state.campaigns=await db.all('campaigns');state.analysisLots=await db.all('analysisLots');
+  for(const g of groupMap.values())await syncCampaignAnalysisTotals_v1113(g.ede,g.camp);
   const campaigns=[...new Set(rawLots.map(x=>x.campaign))],edes=[...new Set(rawLots.map(x=>x.ede))];
-  return{kind:'ctrlProphy',fileName:file.name||'',dept:Number(dept),rowsRead:rows.length,imported:groupMap.size,importedRows:rawLots.length,rejected:rejected.length,rejectedRows:rejected,nonEngagedIgnored:rejected.filter(x=>x.nonEngaged).length,campaigns,edes,totalTested:rawLots.reduce((a,x)=>a+num(x.tested),0),totalPositive:rawLots.reduce((a,x)=>a+num(x.positive),0),multiPass:[...groupMap.values()].filter(g=>rawLots.filter(x=>x.ede===g.ede&&x.campaign===g.camp).length>1).map(g=>({ede:g.ede,campaign:g.camp,lots:rawLots.filter(x=>x.ede===g.ede&&x.campaign===g.camp).length,tested:g.tested,positive:g.positive}))};
+  return{kind:'ctrlProphy',fileName:file.name||'',dept:Number(dept),rowsRead:rows.length,imported:groupMap.size,importedRows:rawLots.length,rejected:rejected.length,rejectedRows:rejected,campaigns,edes,totalTested:rawLots.reduce((a,x)=>a+num(x.tested),0),totalPositive:rawLots.reduce((a,x)=>a+num(x.positive),0),totalDoubtful:rawLots.reduce((a,x)=>a+num(x.doubtful),0),multiPass:[...groupMap.values()].filter(g=>rawLots.filter(x=>x.ede===g.ede&&x.campaign===g.camp).length>1).map(g=>({ede:g.ede,campaign:g.camp,lots:rawLots.filter(x=>x.ede===g.ede&&x.campaign===g.camp).length,tested:g.tested,positive:g.positive,doubtful:0}))};
 }
 function showCtrlProphyImportRecap_v1109(r){
   const camps=(r.campaigns||[]).join(' · ')||'—',edes=(r.edes||[]).join(', ')||'—';
   const rejected=(r.rejectedRows||[]).slice(0,10).map(x=>`Ligne ${x.row} : ${esc(x.reason)}`).join('<br>');
-  const multi=(r.multiPass||[]).slice(0,10).map(x=>`${esc(x.ede)} : ${num(x.lots)} passages · ${num(x.tested)} dépistés · ${num(x.positive)} positif(s)`).join('<br>');
-  openModal(`<h2>Import Contrôle prophylaxie PTB terminé</h2><div class="grid kpi-grid"><div class="campaign-kpi"><span>Cheptels / prophylaxies</span><strong>${num(r.imported)}</strong></div><div class="campaign-kpi"><span>Lignes prises en compte</span><strong>${num(r.importedRows)}</strong></div><div class="campaign-kpi"><span>Bovins analysés cumulés</span><strong>${num(r.totalTested)}</strong></div><div class="campaign-kpi"><span>Positifs cumulés</span><strong>${num(r.totalPositive)}</strong></div><div class="campaign-kpi"><span>Lignes rejetées</span><strong>${num(r.rejected)}</strong></div><div class="campaign-kpi"><span>Non engagés ignorés</span><strong>${num(r.nonEngagedIgnored)}</strong></div></div><div class="notice"><b>Campagne(s) détectée(s) :</b> ${esc(camps)}<br><b>EDE importé(s) :</b> ${esc(edes)}</div><div class="success-box">Toutes les lignes d’un même cheptel sont conservées comme passages distincts et cumulées pour le résultat de campagne.</div>${multi?`<div class="notice"><b>Prophylaxies réalisées en plusieurs passages :</b><br>${multi}</div>`:''}${rejected?`<div class="notice warning"><b>Lignes non importées :</b><br>${rejected}</div>`:''}<div class="actions"><button class="primary" id="ctrlProphyImportRecapClose">OK</button></div>`);
+  const multi=(r.multiPass||[]).slice(0,10).map(x=>`${esc(x.ede)} : ${num(x.lots)} passages · ${num(x.tested)} dépistés · ${num(x.positive)} positif(s) · ${num(x.doubtful)} douteux`).join('<br>');
+  openModal(`<h2>Import Contrôle prophylaxie PTB terminé</h2><div class="grid kpi-grid"><div class="campaign-kpi"><span>Cheptels / prophylaxies</span><strong>${num(r.imported)}</strong></div><div class="campaign-kpi"><span>Lignes prises en compte</span><strong>${num(r.importedRows)}</strong></div><div class="campaign-kpi"><span>Bovins analysés cumulés</span><strong>${num(r.totalTested)}</strong></div><div class="campaign-kpi"><span>Positifs cumulés</span><strong>${num(r.totalPositive)}</strong></div><div class="campaign-kpi"><span>Douteux cumulés</span><strong>${num(r.totalDoubtful)}</strong></div><div class="campaign-kpi"><span>Lignes rejetées</span><strong>${num(r.rejected)}</strong></div></div><div class="notice"><b>Campagne(s) détectée(s) :</b> ${esc(camps)}<br><b>EDE importé(s) :</b> ${esc(edes)}</div><div class="success-box">Toutes les lignes d’un même cheptel sont conservées comme passages distincts et cumulées pour le résultat de campagne.</div>${multi?`<div class="notice"><b>Prophylaxies réalisées en plusieurs passages :</b><br>${multi}</div>`:''}${rejected?`<div class="notice warning"><b>Lignes non importées :</b><br>${rejected}</div>`:''}<div class="actions"><button class="primary" id="ctrlProphyImportRecapClose">OK</button></div>`);
   const b=$('#ctrlProphyImportRecapClose');if(b)b.onclick=closeModal;
 }
 
@@ -1952,7 +1986,7 @@ function herdDetailHTML(ede){
   <div class="field full" style="margin-top:12px"><b>Pourquoi / commentaire</b><br>${esc(h.comment||h.currentSituation||'')}</div>${statusHistoryHTML(h)}${bo2TraceHTML(h)}
   ${Number(h.dept)===32?`<div class="reimbursement-box"><div class="page-head"><div><h3>Remboursement analyses - Gers (32)</h3><p class="help">Saisie indépendante de la fiche de situation.</p></div><button type="button" class="primary edit-reimbursement" id="btnEditReimbursement" data-edit-reimbursement="${esc(ede)}">Saisir / modifier</button></div><div class="form-grid"><div><b>Facture reçue</b><br>${esc(h.invoiceReceived||'Non')}</div><div><b>Date réception</b><br>${fmtDate(h.invoiceReceivedDate)}</div><div><b>Année de remboursement</b><br>${esc(h.reimbursementYear||'Non renseignée')} / 4</div><div><b>Date réponse compta</b><br>${fmtDate(h.accountingReplyDate)}</div></div></div>`:''}
   ${isGuarantee?`<div class="actions" style="margin:12px 0"><button class="primary" id="btnHerdAssistant">Ouvrir l’assistant référentiel</button></div>${firstIntentionHTML(ede,a,state.analysisTreatments.find(x=>x.id===key(String(ede),state.campaign))||a?.treatment||{})}${decisionHTML(p)}`:''}</section>
-  <section id="analyses" class="herd-section card"><div class="page-head"><div><h2>Analyses - ${esc(state.campaign)}</h2></div><button class="primary" id="btnAddAnalysisForHerd">+ Saisir une analyse</button></div>${outOfProphySummaryHTML(ede)}${analysisDetailForHerdHTML(ede)}</section>
+  <section id="analyses" class="herd-section card"><div class="page-head"><div><h2>Analyses - ${esc(state.campaign)}</h2></div><div class="actions">${importedAnalysisLotsForHerd_v1112(ede).length?`<button class="ghost" id="btnImportedAnalysisLotsV1112">Voir les passages importés (${importedAnalysisLotsForHerd_v1112(ede).length})</button>`:''}<button class="primary" id="btnAddAnalysisForHerd">+ Ajouter une analyse manuelle</button></div></div>${outOfProphySummaryHTML(ede)}${analysisDetailForHerdHTML(ede)}</section>
   <div class="herd-management-grid"><section id="nonneg" class="herd-section card management-panel"><div class="page-head"><div><h2>Non négatifs</h2><p>${nn.length} animal(aux) · présence automatique : sans date de sortie = présent</p></div><button class="primary" id="btnAddNNForHerd">+ Ajouter</button></div>${nonNegTableForHerd(nn)}</section><section id="desc" class="herd-section card management-panel"><div class="page-head"><div><h2>Descendants</h2><p>${descOpen} non clôturé(s)${descClose?` · ${descClose} à clôturer AGDS`:''}</p></div><button class="primary" id="btnAddDescForHerd">+ Ajouter</button></div>${descendantTable(desc)}</section>${isGuarantee?`<section id="intro" class="herd-section card management-panel"><div class="page-head"><div><h2>Introductions</h2><p>${introOpen} non clôturée(s)${introClose?` · ${introClose} à clôturer AGDS`:''}</p></div><button class="primary" id="btnAddIntroForHerd">+ Ajouter</button></div>${introductionTable(intro)}</section>`:''}</div>
   <section id="history" class="herd-section card"><h2>Historique campagnes</h2><p class="help">Chaque campagne est modifiable. Hémolysés et ininterprétables sont inclus dans le détail des résultats lorsqu’ils existent.</p><div class="timeline">${hist.map(historyEventHTML).join('')||'<div class="empty">Pas d’historique.</div>'}</div></section>`;
 }
@@ -4984,31 +5018,16 @@ views.memo=function(){return memoViewHTML()};
 ===== fin v1.2.110 ===== */
 
 
-/* ===== v1.2.111 — file de traitement engagés uniquement + priorités couleur ===== */
-function ptbPriorityVisualV111(a){
-  const h=herdByEde(a?.ede)||{},c=currentCampaignRecord(a?.ede,state.campaign)||{};
-  const mode=norm(effectiveHerdMode(h,c)||h.mode||'');
-  const assain=mode.includes('assain');
-  const nonNeg=num(a?.positive)>0||num(a?.doubtful)>0||num(a?.hemolyzed)>0||num(a?.uninterpretable)>0;
-  if(assain&&nonNeg)return{cls:'ptb-assain-positive',label:'Assainissement · non négatif',badge:'orange'};
-  if(!assain&&nonNeg)return{cls:'ptb-guarantee-positive',label:'Garantie · non négatif',badge:'red'};
-  if(assain)return{cls:'ptb-assain-negative',label:'Assainissement · négatif',badge:'green'};
-  return{cls:'ptb-guarantee-negative',label:'Garantie · négatif',badge:'yellow'};
-}
-function priorityListV111(){
-  const rows=campaignEffectiveRows().map(c=>c.analysis).filter(a=>a&&!a.isHistorical&&a.status!=='TRAITÉ'&&isEngagedHerd(herdByEde(a.ede)||{})).sort((a,b)=>{
-    const va=ptbPriorityVisualV111(a),vb=ptbPriorityVisualV111(b),rank={"ptb-guarantee-positive":1,"ptb-assain-positive":2,"ptb-guarantee-negative":3,"ptb-assain-negative":4};
-    return (rank[va.cls]||9)-(rank[vb.cls]||9)||String(herdByEde(a.ede)?.name||a.ede).localeCompare(String(herdByEde(b.ede)?.name||b.ede),'fr');
-  });
-  const base=rows.length?`<div class="priority-legend-v111"><span class="legend-chip guarantee-positive">Garantie non négatif</span><span class="legend-chip assain-positive">Assainissement non négatif</span><span class="legend-chip guarantee-negative">Garantie négatif</span><span class="legend-chip assain-negative">Assainissement négatif</span></div><div class="priority-list">${rows.map(a=>{const p=managementProposal(a.ede,a),v=ptbPriorityVisualV111(a),badge=a.positive>0?`${a.positive} positif(s)`:'Résultat à valider',meta=`EDE ${esc(a.ede)} · ${a.tested} dépistés · ${a.negative} négatifs · ${fmtDate(a.last)} · ${esc(p.caseRef)}`;return`<div class="priority-item ${v.cls}"><div class="priority-bar"></div><div class="priority-body"><div class="priority-title"><span>${esc(herdByEde(a.ede)?.name||a.ede)}</span><span class="badge ${v.badge}">${badge}</span><span class="priority-mode-label">${esc(v.label)}</span></div><div class="priority-meta">${meta}</div><div class="mini">${esc(p.qualification)} · N+1 : ${esc(p.nextScreening)}</div></div><div class="priority-action"><button class="primary" data-herd="${esc(a.ede)}">Ouvrir</button></div></div>`}).join('')}</div>`:'<div class="empty-state">Aucun dossier nécessitant un traitement.</div>';
-  const xs=sigalInterventionCrossChecks().filter(x=>isEngagedHerd(x.herd||herdByEde(x.ede)||{}));
-  const extra=xs.length?`<div class="priority-list">${xs.map(x=>`<div class="priority-item ptb-sigal-check"><div class="priority-bar"></div><div class="priority-body"><div class="priority-title"><span>${esc(x.herd?.name||x.ede)}</span><span class="badge ${x.intermediate?'yellow':'orange'}">${esc(x.intermediate?'Prophy faite · année intermédiaire':'PTB absente AGDS')}</span></div><div class="priority-meta">EDE ${esc(x.ede)} · prophylaxie générale retrouvée dans SIGAL · aucun résultat PTB retrouvé dans AGDS pour ${esc(state.campaign)}</div><div class="mini">${esc(x.detail)}</div></div><div class="priority-action"><button class="primary" data-herd="${esc(x.ede)}">Ouvrir</button></div></div>`).join('')}</div>`:'';
-  return extra+base;
-}
-priorityList=priorityListV111;
-views.todo=function(){
-  const engagedSet=new Set(engagedHerds().map(h=>String(h.ede)));
-  const all=campaignEffectiveRows().map(c=>c.analysis).filter(a=>a&&engagedSet.has(String(a.ede))),oopEdes=new Set(state.herds.filter(h=>isEngagedHerd(h)&&activeOutOfProphyPositive(h.ede,state.campaign)).map(h=>String(h.ede))),importOpen=new Set(all.filter(x=>!x.isHistorical&&x.status!=='TRAITÉ').map(x=>String(x.ede))),sigalOpen=new Set(sigalInterventionCrossChecks().filter(x=>engagedSet.has(String(x.ede))).map(x=>String(x.ede))),pos=new Set([...all.filter(x=>!x.isHistorical&&x.positive>0&&x.status!=='TRAITÉ').map(x=>String(x.ede)),...oopEdes]).size,todo=new Set([...importOpen,...oopEdes,...sigalOpen]).size,treated=all.filter(x=>x.isHistorical||x.status==='TRAITÉ').length,histOnly=all.filter(x=>x.isHistorical).length;
-  return pageHead('À traiter',`Priorités - campagne ${esc(state.campaign)}`,`<button class="primary" data-go="imports">Importer des résultats</button>`)+`<div class="grid kpi-grid">${kpi('Résultats reçus',all.length,`${engagedHerds().length} engagés`)}${kpi('À traiter',todo,'dossiers ouverts')}${kpi('Positifs à traiter',pos,'résultats importés non clôturés')}${kpi('Traités / clôturés',treated,'validés ou repris de l’historique')}</div>${sigalOpen.size?`<div class="card"><div class="help"><b>Croisement SIGAL / AGDS :</b> ${sigalOpen.size} cheptel(s) engagés ont une prophylaxie générale retrouvée dans SIGAL mais pas de prophylaxie PTB retrouvée dans le contrôle AGDS.</div></div>`:''}${histOnly&&state.analysisLots.filter(x=>x.campaign===state.campaign&&engagedSet.has(String(x.ede))).length===0?`<div class="card"><div class="help"><b>Information :</b> ${histOnly} résultat(s) sont actuellement lus depuis l’historique de campagne.</div></div>`:''}${motherDescendanceAlertsHTML()}<div class="card"><h2>File de traitement</h2><p class="help"><b>Uniquement les éleveurs engagés.</b> Priorité couleur : Garantie non négatif = rouge · Assainissement non négatif = orange · Garantie négatif = jaune · Assainissement négatif = vert pâle.</p>${priorityList()}</div>`;
-};
-/* ===== fin v1.2.111 ===== */
+/* ===== v1.2.112 — douteux CTRL prophylaxie + détail des passages importés =====
+- Le champ AGDS « Nb bovins positifs » est utilisé comme total de non négatifs lorsqu'il dépasse la somme des « Nb analyses positives » ; la différence est comptée comme douteux.
+- Exemple 65392032 : 124 dépistés, 3 positifs, 1 douteux, 120 négatifs = 4 non négatifs.
+- Ajout d'un bouton « Voir les passages importés » sur la fiche éleveur pour distinguer les lots AGDS du formulaire de saisie manuelle.
+===== fin v1.2.112 ===== */
+
+
+/* ===== v1.2.113 — correction manuelle des passages importés =====
+- Suppression de toute déduction automatique des douteux à partir du champ « Nb bovins positifs ».
+- Seul « Nb analyses positives » est utilisé automatiquement pour les positifs.
+- Ajout d'un bouton Modifier sur chaque passage importé pour compléter positifs, douteux, hémolysés, ininterprétables, dossier labo et commentaire.
+- Les compléments manuels sont réappliqués au même passage lors d'un nouvel import du fichier Contrôle prophylaxie.
+===== fin v1.2.113 ===== */
