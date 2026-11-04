@@ -1,5 +1,5 @@
-/* Paratuberculose GDS 32-65 v1.2.109 — PWA multi-support */
-const APP_VERSION='1.2.109';
+/* Paratuberculose GDS 32-65 v1.2.110 — PWA multi-support */
+const APP_VERSION='1.2.110';
 const DB_NAME='ptb_gds_32_65';
 const DB_VERSION=1;
 const STORES=['herds','campaigns','nonnegatives','descendants','introductions','animals','analysisLots','analysisTreatments','meta'];
@@ -1720,7 +1720,8 @@ async function importTrackingFile(file,kind){
 
 async function importAnimals(file,dept){const text=await file.text(),rows=parseDelimited(text);const arr=rows.map((r,i)=>{const animalId=digits(pick(r,'Identifiant bovin'));if(!animalId)return null;const exitDate=parseFrenchDate(pick(r,'Date sortie'));const code=pick(r,'Cause de sortie');const cm={E:'Élevage',B:'Boucherie',M:'Mort',H:'Héritage',C:'Autoconsommation'};return{id:key(dept,animalId),dept,animalId,motherId:digits(pick(r,'Numéro mère')),ede:digits(pick(r,'Exploitation')),birthDate:parseFrenchDate(pick(r,'Date naissance')),exitDate,presence:exitDate?'Sorti':'Présent',exitCause:cm[code]||code,workNo:pick(r,'Numéro travail'),name:pick(r,'Nom'),sex:pick(r,'Sexe'),raw:r}}).filter(Boolean);const old=state.animals.filter(a=>Number(a.dept)!==dept);await db.clear('animals');await db.bulkPut('animals',[...old,...arr])}
 async function importCtrlProphy(file,dept){
-  const text=await file.text(),rows=parseDelimited(text),lots=[],campaignUpdates=[],rejected=[];
+  const text=await file.text(),rows=parseDelimited(text),rawLots=[],rejected=[];
+  const groupMap=new Map();
   for(let i=0;i<rows.length;i++){
     const r=rows[i],ede=digits(pick(r,'Exploitation')),sampleDate=parseFrenchDate(pick(r,'Date prélèvement')),camp=campaignFromDate(sampleDate);
     if(!ede||!sampleDate||!camp){rejected.push({row:i+2,reason:!ede?'EDE manquant':'Date de prélèvement manquante / invalide'});continue;}
@@ -1735,24 +1736,51 @@ async function importCtrlProphy(file,dept){
     else if(pop2472&&pct2472>0&&pct2472<=110){plannedCount=pop2472;plannedPopulation='24-72 mois';}
     else if(pop24){plannedCount=pop24;plannedPopulation='>24 mois';}
     const qual=String(pick(r,'Qualification PTB')||'').trim(),contract=String(pick(r,'Contrat')||'').trim(),protocol=String(pick(r,'Protocole')||existing.protocol||h.protocol||'').trim();
-    const c={...existing,id:existing.id||key(camp,ede),campaign:camp,ede:String(ede),dept:Number(dept),name:h.name||pick(r,'Nom détenteur')||existing.name||'',mode:h.mode||existing.mode||'',protocol:protocol||existing.protocol||'1 bis',screeningPlanned:existing.screeningPlanned||plannedPopulation||'',plannedCount,plannedPopulation,tested,negative:Math.max(0,tested-positive),positive,doubtful:num(existing.doubtful),campaignDate:sampleDate,status:qual||existing.status||'',qualificationPtbAgds:qual,qualificationPtbDate:parseFrenchDate(pick(r,'Date qualification PTB')),qualificationPtbComment:pick(r,'Commentaire qualification PTB'),contractAgds:contract,contractStartDate:parseFrenchDate(pick(r,'Date début contrat')),assainissementAgds:pick(r,'Assainissement'),controlProphyUpdateDate:parseFrenchDate(pick(r,'Date maj')),controlProphyNbBovinsPreleves:num(pick(r,'Nb bovins prélevés')),controlProphyPop24:pop24,controlProphyPct24:pct24,controlProphyPop2472:pop2472,controlProphyPct2472:pct2472,controlProphyIntroNonControlees:num(pick(r,"Nb introductions dans l'année non contrôlées")),controlProphyIntro18NonControlees:num(pick(r,'Nb intro. +18 mois non contrôlés')),controlProphyIntro18Recontrole:num(pick(r,'Nb intro. +18 mois en recontrôle')),controlProphyNbNonSeronegatifs:num(pick(r,'Nb bovins non séronégatifs')),controlProphyExcludedTotal:num(pick(r,'Nb bovins exclus de la garantie toutes causes')),controlProphyExcludedIntro:num(pick(r,'Nb bovins exclus de la garantie cause introduction')),controlProphyConfirmedPositive:num(pick(r,'Nombre bovins positifs confirmés')),controlProphyLastPositiveExit:parseFrenchDate(pick(r,'Date de sortie du dernier bovin positif confirmé')),controlProphySource:file.name||'',rawControlProphy:r};
-    campaignUpdates.push(c);
-    lots.push({id:key('ctrlprophy',dept,ede,camp,dateISO(sampleDate)),dept:Number(dept),ede:String(ede),campaign:camp,sampleDate,tested,positive,negative:Math.max(0,tested-positive),doubtful:0,hemolyzed:0,uninterpretable:0,animalsConcerned:num(pick(r,'Nb bovins prélevés'))||tested,plannedCount,plannedPopulation,lastUpdate:parseFrenchDate(pick(r,'Date maj')),labFile:'',sourceType:'CTRL_PROPHY_AGDS',sourceFile:file.name||'',raw:r});
+    const lot={
+      // Une même prophylaxie peut être réalisée en plusieurs passages, y compris le même jour.
+      // On conserve donc chaque ligne AGDS comme un lot distinct ; analysisAggregate les additionne ensuite.
+      id:key('ctrlprophy',dept,ede,camp,dateISO(sampleDate),i+2),dept:Number(dept),ede:String(ede),campaign:camp,sampleDate,tested,positive,negative:Math.max(0,tested-positive),doubtful:0,hemolyzed:0,uninterpretable:0,animalsConcerned:num(pick(r,'Nb bovins prélevés'))||tested,plannedCount,plannedPopulation,lastUpdate:parseFrenchDate(pick(r,'Date maj')),labFile:'',sourceType:'CTRL_PROPHY_AGDS',sourceFile:file.name||'',sourceRow:i+2,raw:r
+    };
+    rawLots.push(lot);
+    const gk=`${ede}|${camp}`;
+    if(!groupMap.has(gk))groupMap.set(gk,{ede:String(ede),camp,h,existing,screening,plannedCount,plannedPopulation,tested:0,positive:0,nbPreleves:0,pop24:0,pop2472:0,pct24:0,pct2472:0,qual:'',qualDate:'',qualComment:'',contract:'',contractStart:'',assainissement:'',protocol:'',updateDate:'',introNonControlees:0,intro18NonControlees:0,intro18Recontrole:0,nonSeronegatifs:0,excludedTotal:0,excludedIntro:0,confirmedPositive:0,lastPositiveExit:'',name:''});
+    const g=groupMap.get(gk);
+    g.tested+=tested;g.positive+=positive;g.nbPreleves+=num(pick(r,'Nb bovins prélevés'))||tested;
+    g.pop24=Math.max(g.pop24,pop24);g.pop2472=Math.max(g.pop2472,pop2472);g.pct24=Math.max(g.pct24,pct24);g.pct2472=Math.max(g.pct2472,pct2472);
+    g.plannedCount=Math.max(g.plannedCount,plannedCount);if(!g.plannedPopulation&&plannedPopulation)g.plannedPopulation=plannedPopulation;
+    g.qual=qual||g.qual;g.qualDate=parseFrenchDate(pick(r,'Date qualification PTB'))||g.qualDate;g.qualComment=pick(r,'Commentaire qualification PTB')||g.qualComment;
+    g.contract=contract||g.contract;g.contractStart=parseFrenchDate(pick(r,'Date début contrat'))||g.contractStart;g.assainissement=pick(r,'Assainissement')||g.assainissement;g.protocol=protocol||g.protocol;
+    const upd=parseFrenchDate(pick(r,'Date maj'));if(upd&&(!g.updateDate||upd>g.updateDate))g.updateDate=upd;
+    g.introNonControlees=Math.max(g.introNonControlees,num(pick(r,"Nb introductions dans l'année non contrôlées")));
+    g.intro18NonControlees=Math.max(g.intro18NonControlees,num(pick(r,'Nb intro. +18 mois non contrôlés')));
+    g.intro18Recontrole=Math.max(g.intro18Recontrole,num(pick(r,'Nb intro. +18 mois en recontrôle')));
+    g.nonSeronegatifs=Math.max(g.nonSeronegatifs,num(pick(r,'Nb bovins non séronégatifs')));
+    g.excludedTotal=Math.max(g.excludedTotal,num(pick(r,'Nb bovins exclus de la garantie toutes causes')));
+    g.excludedIntro=Math.max(g.excludedIntro,num(pick(r,'Nb bovins exclus de la garantie cause introduction')));
+    g.confirmedPositive=Math.max(g.confirmedPositive,num(pick(r,'Nombre bovins positifs confirmés')));
+    g.lastPositiveExit=parseFrenchDate(pick(r,'Date de sortie du dernier bovin positif confirmé'))||g.lastPositiveExit;
+    g.name=g.name||pick(r,'Nom détenteur')||'';
+  }
+  const campaignUpdates=[];
+  for(const g of groupMap.values()){
+    const existing=g.existing||{},h=g.h||{};
+    campaignUpdates.push({...existing,id:existing.id||key(g.camp,g.ede),campaign:g.camp,ede:g.ede,dept:Number(dept),name:h.name||g.name||existing.name||'',mode:h.mode||existing.mode||'',protocol:g.protocol||existing.protocol||'1 bis',screeningPlanned:existing.screeningPlanned||g.plannedPopulation||'',plannedCount:g.plannedCount,plannedPopulation:g.plannedPopulation,tested:g.tested,negative:Math.max(0,g.tested-g.positive),positive:g.positive,doubtful:num(existing.doubtful),campaignDate:[...rawLots.filter(x=>x.ede===g.ede&&x.campaign===g.camp).map(x=>x.sampleDate)].sort().slice(-1)[0]||'',status:g.qual||existing.status||'',qualificationPtbAgds:g.qual,qualificationPtbDate:g.qualDate,qualificationPtbComment:g.qualComment,contractAgds:g.contract,contractStartDate:g.contractStart,assainissementAgds:g.assainissement,controlProphyUpdateDate:g.updateDate,controlProphyNbBovinsPreleves:g.nbPreleves,controlProphyPop24:g.pop24,controlProphyPct24:g.pct24,controlProphyPop2472:g.pop2472,controlProphyPct2472:g.pct2472,controlProphyIntroNonControlees:g.introNonControlees,controlProphyIntro18NonControlees:g.intro18NonControlees,controlProphyIntro18Recontrole:g.intro18Recontrole,controlProphyNbNonSeronegatifs:g.nonSeronegatifs,controlProphyExcludedTotal:g.excludedTotal,controlProphyExcludedIntro:g.excludedIntro,controlProphyConfirmedPositive:g.confirmedPositive,controlProphyLastPositiveExit:g.lastPositiveExit,controlProphySource:file.name||'',controlProphyLotCount:rawLots.filter(x=>x.ede===g.ede&&x.campaign===g.camp).length});
   }
   if(campaignUpdates.length)await db.bulkPut('campaigns',campaignUpdates);
-  const importedCampaigns=[...new Set(lots.map(x=>x.campaign))];
-  const incomingKeys=new Set(lots.map(x=>x.id));
-  const keep=state.analysisLots.filter(x=>!(Number(x.dept)===Number(dept)&&x.sourceType==='CTRL_PROPHY_AGDS'&&importedCampaigns.includes(String(x.campaign))&&!incomingKeys.has(String(x.id))));
-  const merged=new Map(keep.map(x=>[String(x.id),x]));for(const x of lots)merged.set(String(x.id),x);
-  await db.clear('analysisLots');if(merged.size)await db.bulkPut('analysisLots',[...merged.values()]);
+  const importedCampaigns=[...new Set(rawLots.map(x=>x.campaign))];
+  // Le fichier Contrôle prophylaxie est un instantané : pour les campagnes présentes dans ce nouvel export,
+  // on remplace les anciens lots CTRL_PROPHY du département par toutes les lignes du fichier courant.
+  const keep=state.analysisLots.filter(x=>!(Number(x.dept)===Number(dept)&&x.sourceType==='CTRL_PROPHY_AGDS'&&importedCampaigns.includes(String(x.campaign))));
+  await db.clear('analysisLots');if(keep.length||rawLots.length)await db.bulkPut('analysisLots',[...keep,...rawLots]);
   state.campaigns=await db.all('campaigns');state.analysisLots=await db.all('analysisLots');
-  const campaigns=[...new Set(lots.map(x=>x.campaign))],edes=[...new Set(lots.map(x=>x.ede))];
-  return{kind:'ctrlProphy',fileName:file.name||'',dept:Number(dept),rowsRead:rows.length,imported:lots.length,rejected:rejected.length,rejectedRows:rejected,campaigns,edes,totalTested:lots.reduce((a,x)=>a+num(x.tested),0),totalPositive:lots.reduce((a,x)=>a+num(x.positive),0)};
+  const campaigns=[...new Set(rawLots.map(x=>x.campaign))],edes=[...new Set(rawLots.map(x=>x.ede))];
+  return{kind:'ctrlProphy',fileName:file.name||'',dept:Number(dept),rowsRead:rows.length,imported:groupMap.size,importedRows:rawLots.length,rejected:rejected.length,rejectedRows:rejected,campaigns,edes,totalTested:rawLots.reduce((a,x)=>a+num(x.tested),0),totalPositive:rawLots.reduce((a,x)=>a+num(x.positive),0),multiPass:[...groupMap.values()].filter(g=>rawLots.filter(x=>x.ede===g.ede&&x.campaign===g.camp).length>1).map(g=>({ede:g.ede,campaign:g.camp,lots:rawLots.filter(x=>x.ede===g.ede&&x.campaign===g.camp).length,tested:g.tested,positive:g.positive}))};
 }
 function showCtrlProphyImportRecap_v1109(r){
   const camps=(r.campaigns||[]).join(' · ')||'—',edes=(r.edes||[]).join(', ')||'—';
   const rejected=(r.rejectedRows||[]).slice(0,10).map(x=>`Ligne ${x.row} : ${esc(x.reason)}`).join('<br>');
-  openModal(`<h2>Import Contrôle prophylaxie PTB terminé</h2><div class="grid kpi-grid"><div class="campaign-kpi"><span>Prophylaxies importées</span><strong>${num(r.imported)}</strong></div><div class="campaign-kpi"><span>Bovins analysés</span><strong>${num(r.totalTested)}</strong></div><div class="campaign-kpi"><span>Positifs</span><strong>${num(r.totalPositive)}</strong></div><div class="campaign-kpi"><span>Lignes rejetées</span><strong>${num(r.rejected)}</strong></div></div><div class="notice"><b>Campagne(s) détectée(s) :</b> ${esc(camps)}<br><b>EDE importé(s) :</b> ${esc(edes)}</div><div class="success-box">Ce fichier est le fichier principal de suivi de prophylaxie : campagne, effectifs, réalisation et qualification PTB ont été mis à jour.</div>${rejected?`<div class="notice warning"><b>Lignes non importées :</b><br>${rejected}</div>`:''}<div class="actions"><button class="primary" id="ctrlProphyImportRecapClose">OK</button></div>`);
+  const multi=(r.multiPass||[]).slice(0,10).map(x=>`${esc(x.ede)} : ${num(x.lots)} passages · ${num(x.tested)} dépistés · ${num(x.positive)} positif(s)`).join('<br>');
+  openModal(`<h2>Import Contrôle prophylaxie PTB terminé</h2><div class="grid kpi-grid"><div class="campaign-kpi"><span>Cheptels / prophylaxies</span><strong>${num(r.imported)}</strong></div><div class="campaign-kpi"><span>Lignes prises en compte</span><strong>${num(r.importedRows)}</strong></div><div class="campaign-kpi"><span>Bovins analysés cumulés</span><strong>${num(r.totalTested)}</strong></div><div class="campaign-kpi"><span>Positifs cumulés</span><strong>${num(r.totalPositive)}</strong></div><div class="campaign-kpi"><span>Lignes rejetées</span><strong>${num(r.rejected)}</strong></div></div><div class="notice"><b>Campagne(s) détectée(s) :</b> ${esc(camps)}<br><b>EDE importé(s) :</b> ${esc(edes)}</div><div class="success-box">Toutes les lignes d’un même cheptel sont conservées comme passages distincts et cumulées pour le résultat de campagne.</div>${multi?`<div class="notice"><b>Prophylaxies réalisées en plusieurs passages :</b><br>${multi}</div>`:''}${rejected?`<div class="notice warning"><b>Lignes non importées :</b><br>${rejected}</div>`:''}<div class="actions"><button class="primary" id="ctrlProphyImportRecapClose">OK</button></div>`);
   const b=$('#ctrlProphyImportRecapClose');if(b)b.onclick=closeModal;
 }
 
@@ -4944,3 +4972,11 @@ views.memo=function(){return memoViewHTML()};
 - Le fichier « analyses exploitation » reste un import allégé complémentaire.
 - Le mémo indique désormais explicitement quel fichier utiliser et depuis quel bouton.
 ===== fin v1.2.109 ===== */
+
+
+/* ===== v1.2.110 — prophylaxies AGDS réalisées en plusieurs passages =====
+- Chaque ligne « Contrôle prophylaxie PTB » est conservée comme un lot distinct, même pour le même EDE et la même date.
+- Le résultat de campagne cumule tous les passages d’un même EDE/campagne : dépistés, positifs et négatifs.
+- Les populations prévues ne sont pas additionnées entre lignes ; elles sont reprises comme population de référence.
+- Le récapitulatif d’import indique les cheptels ayant plusieurs passages et leur total cumulé.
+===== fin v1.2.110 ===== */
