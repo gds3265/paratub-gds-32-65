@@ -1,5 +1,5 @@
-/* Paratuberculose GDS 32-65 v1.2.116 — PWA multi-support */
-const APP_VERSION='1.2.116';
+/* Paratuberculose GDS 32-65 v1.2.117 — PWA multi-support */
+const APP_VERSION='1.2.117';
 const DB_NAME='ptb_gds_32_65';
 const DB_VERSION=1;
 const STORES=['herds','campaigns','nonnegatives','descendants','introductions','animals','analysisLots','analysisTreatments','meta'];
@@ -5128,3 +5128,111 @@ const memoViewHTML_v116_base=memoViewHTML;
 memoViewHTML=function(){return memoViewHTML_v116_base()+`<div class="card"><h2>Clôture de la file de traitement</h2><p>Chaque prophylaxie de la file « À traiter » dispose d’un bouton <b>Traité / clôturer</b>. En Assainissement, la clôture conserve automatiquement les qualifications existantes, actualise la date et programme N+1 sur <b>tous les bovins ≥24 mois – sérologie individuelle</b>. Une saisie manuelle déjà faite reste prioritaire.</p></div>`;};
 views.memo=function(){return memoViewHTML()};
 /* ===== fin v1.2.116 ===== */
+
+
+/* ===== v1.2.117 — descendant devenu lui-même non négatif ===== */
+function descendantActiveNonNegativeV117(d){
+  if(!d)return null;
+  const ede=String(d.ede||''),animalId=String(d.animalId||'');
+  if(!animalId)return null;
+  return (state.nonnegatives||[]).find(n=>String(n.ede||'')===ede&&String(n.animalId||'')===animalId&&isCountedNonNegative(n))||null;
+}
+function descendantRecordV117(rec){
+  if(!rec?.id)return null;
+  return (state.descendants||[]).find(d=>String(d.id)===String(rec.id))||null;
+}
+const trackingOpen_v117_base=trackingOpen;
+trackingOpen=function(rec){
+  const d=descendantRecordV117(rec);
+  if(d&&descendantActiveNonNegativeV117(d))return false;
+  return trackingOpen_v117_base(rec);
+};
+const trackingToClose_v117_base=trackingToClose;
+trackingToClose=function(rec){
+  const d=descendantRecordV117(rec);
+  if(d&&descendantActiveNonNegativeV117(d))return false;
+  return trackingToClose_v117_base(rec);
+};
+const descState_v117_base=descState_v194;
+descState_v194=function(d){
+  if(descendantActiveNonNegativeV117(d))return'nonnegative';
+  return descState_v117_base(d);
+};
+const descStateLabel_v117_base=descStateLabel_v194;
+descStateLabel_v194=function(s){
+  if(s==='nonnegative')return'Suivi repris en non négatif';
+  return descStateLabel_v117_base(s);
+};
+
+/* Un descendant devenu non négatif ne doit plus remonter dans Contrôle AGDS. */
+const agdsControlRows_v117_base=agdsControlRows;
+agdsControlRows=function(){
+  return agdsControlRows_v117_base().filter(r=>{
+    if(r.kind!=='Descendant')return true;
+    const d=(state.descendants||[]).find(x=>String(x.id)===String(r.id));
+    return !descendantActiveNonNegativeV117(d);
+  });
+};
+
+/* Présentation grisée dans la vérification en masse. */
+const descendantBulkRowHTML_v117_base=descendantBulkRowHTML_v190;
+descendantBulkRowHTML_v190=function(x){
+  let html=descendantBulkRowHTML_v117_base(x);
+  if(x?.cat==='nonnegative')html=html.replace('class="desc-bulk-row ','class="desc-bulk-row descendant-superseded-row ');
+  return html;
+};
+
+/* Fiche éleveur : garder l'historique descendant, mais arrêter visuellement et fonctionnellement son suivi EXCME. */
+descendantTable=function(rows){
+  if(!rows.length)return'<div class="empty">Aucun descendant enregistré.</div>';
+  const groups=descendantMotherGroups_v191(rows),ai=animalIndex();
+  const body=groups.map((g,gi)=>{
+    const ma=ai.get(String(g.key||''))||{},motherExit=ma.exitDate||'',aliases=[...g.aliases],work=ma.workNo||aliases[0]||'',motherName=ma.name||'';
+    return g.items.map(({d,e},idx)=>{
+      const nn=descendantActiveNonNegativeV117(d),tc=!nn&&trackingToClose(d),first=idx===0,last=idx===g.items.length-1;
+      const groupClass=`mother-family-${gi%2?'odd':'even'} ${first?'mother-family-start':''} ${last?'mother-family-end':''}`;
+      const motherCell=first?`<td rowspan="${g.items.length}" class="mother-family-cell ${motherExit?'mother-exited-cell':''}" ${motherExit?`title="Mère sortie le ${esc(fmtDate(motherExit))}"`:''}><div class="mother-family-id"><strong>${esc(g.key||'Non renseignée')}</strong>${work?`<small>N° travail ${esc(work)}</small>`:''}${motherName?`<small>${esc(motherName)}</small>`:''}<span>${g.items.length} descendant${g.items.length>1?'s':''}</span>${motherExit?`<small>Sortie ${fmtDate(motherExit)}</small>`:''}</div></td>`:'';
+      const status=nn?`<span class="tracking-status descendant-nn-status">Suivi repris en non négatif</span><div class="help">${esc(nn.result||nn.conclusion||'Non négatif')} · ${fmtDate(nn.date)}</div>`:`<label class="inline-check"><input type="checkbox" class="tracking-inline" data-store="descendants" data-id="${esc(d.id)}" data-field="excinClosed" ${d.excinClosed?'checked':''}> ${d.excinClosed?'Déjà clôturé':tc?'À vérifier / clôturer AGDS':'Non clôturé'}</label>`;
+      const excme=nn?`<span class="help">— suivi arrêté —</span>`:`<label class="inline-check"><input type="checkbox" class="tracking-inline" data-store="descendants" data-id="${esc(d.id)}" data-field="excinAgds" ${d.excinAgds?'checked':''}> ${d.excinAgds?'Oui':'Non'}</label>`;
+      return `<tr class="click-row desc-edit ${groupClass} ${nn?'descendant-superseded-row':''} ${e.presence==='Présent'?'':'animal-exited-row'}" data-desc-id="${esc(d.id)}" data-presence="${e.presence==='Présent'?'present':'sorti'}" data-open="${trackingOpen(d)?'1':'0'}"><td>${esc(d.campaign||'')}</td>${motherCell}<td><strong>${esc(d.animalId||'')}</strong>${nn?'<br><small>→ suivi dans Non négatifs</small>':''}</td><td>${fmtDate(e.birthDate)}</td><td>${esc(e.presence)}</td><td>${fmtDate(e.exitDate)}</td><td>${esc(d.result||d.control||d.comment||'')}</td><td>${excme}</td><td>${status}</td><td><button class="mini-btn desc-edit" data-desc-id="${esc(d.id)}">Modifier</button></td></tr>`;
+    }).join('');
+  }).join('');
+  return `<div class="table-tools"><span class="help"><b>Vue regroupée par mère.</b> Un descendant devenu lui-même non négatif reste visible en historique mais son suivi descendant/EXCME est automatiquement arrêté.</span><button type="button" class="mini-btn herd-table-reset" data-table-reset="desc">Tout afficher</button></div><div class="table-wrap"><table class="desc-family-table" data-table-kind="desc"><thead><tr><th>Campagne</th><th>Mère</th><th>Descendant</th><th>Naissance</th><th>Présence</th><th>Sortie</th><th>Contrôle</th><th>EXCME AGDS</th><th>Suivi EXCME</th><th></th></tr></thead><tbody>${body}</tbody></table></div>`;
+};
+
+/* À la saisie d'un non négatif, prévenir si le bovin était encore suivi comme descendant et mémoriser le transfert de suivi. */
+const openNNForm_v117_base=openNNForm;
+openNNForm=function(defaultEde='',editId=''){
+  openNNForm_v117_base(defaultEde,editId);
+  const btn=$('#saveNN');if(!btn)return;
+  const original=btn.onclick;if(typeof original!=='function')return;
+  btn.onclick=async function(e){
+    const ede=String($('#nnEde')?.value||'').trim(),animalId=digits($('#nnAnimal')?.value||'');
+    const linked=(state.descendants||[]).filter(d=>String(d.ede||'')===ede&&String(d.animalId||'')===String(animalId));
+    const sero=String($('#nnRes')?.value||''),pcr=String($('#nnPcr')?.value||''),animalStatus=String($('#nnAnimalStatus')?.value||'Non négatif');
+    const willBeNN=animalStatus!=='Forcé négatif'&&(sero==='Positif'||sero==='Douteux'||sero==='Non négatif'||pcr==='Positive');
+    if(willBeNN&&linked.length){
+      const already=linked.every(d=>!!d.followupTransferredToNonNegative);
+      if(!already&&!confirm(`Ce bovin est actuellement suivi comme descendant (${linked.length} ligne${linked.length>1?'s':''}).\n\nEn l’enregistrant comme non négatif, le suivi descendant / EXCME sera arrêté automatiquement et il restera visible en gris dans l’historique.\n\nContinuer ?`))return;
+    }
+    await original.call(this,e);
+    if(!linked.length)return;
+    const nn=(state.nonnegatives||[]).find(n=>String(n.ede||'')===ede&&String(n.animalId||'')===String(animalId)&&isCountedNonNegative(n));
+    if(!nn)return;
+    const updates=[];
+    for(const d of linked){
+      if(d.followupTransferredToNonNegative&&String(d.linkedNonNegativeId||'')===String(nn.id||''))continue;
+      updates.push({...d,followupTransferredToNonNegative:true,followupTransferredAt:new Date().toISOString(),linkedNonNegativeId:nn.id||'',followupTransferredReason:'Bovin devenu lui-même non négatif'});
+    }
+    if(updates.length){
+      await db.bulkPut('descendants',updates);state.descendants=await db.all('descendants');
+      await touchHerd(ede,'Descendant devenu non négatif : suivi descendant arrêté');
+      render();toast(`Bovin désormais suivi dans Non négatifs · ${updates.length} suivi(s) descendant(s) arrêté(s)`);
+    }
+  };
+};
+
+const memoViewHTML_v117_base=memoViewHTML;
+memoViewHTML=function(){return memoViewHTML_v117_base()+`<div class="card"><h2>Descendant devenu non négatif</h2><p>Si un bovin suivi comme descendant devient lui-même <b>positif, douteux ou non négatif</b>, Paratu signale le lien au moment de la saisie puis arrête automatiquement son suivi descendant / EXCME. La ligne reste visible en gris avec la mention <b>« Suivi repris en non négatif »</b>. Tant que le bovin est compté comme non négatif, il ne remonte plus dans les alertes descendants ni dans Contrôle AGDS.</p></div>`};
+views.memo=function(){return memoViewHTML()};
+/* ===== fin v1.2.117 ===== */

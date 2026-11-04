@@ -123,3 +123,10 @@
 /* v1.2.116 */
 .priority-action{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .todo-close-v116{white-space:nowrap}
+
+
+/* v1.2.117 — descendant dont le suivi a basculé vers Non négatifs */
+.descendant-superseded-row{opacity:.58;background:#eef1f3!important;color:#5f6872!important}
+.descendant-superseded-row td{background:#eef1f3!important}
+.descendant-superseded-row input[type="checkbox"]{pointer-events:none}
+.descendant-nn-status{background:#d9dde1;color:#46515c;border-color:#c8cdd2}
