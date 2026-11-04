@@ -1,5 +1,5 @@
-/* Paratuberculose GDS 32-65 v1.2.110 — PWA multi-support */
-const APP_VERSION='1.2.110';
+/* Paratuberculose GDS 32-65 v1.2.111 — PWA multi-support */
+const APP_VERSION='1.2.111';
 const DB_NAME='ptb_gds_32_65';
 const DB_VERSION=1;
 const STORES=['herds','campaigns','nonnegatives','descendants','introductions','animals','analysisLots','analysisTreatments','meta'];
@@ -1725,8 +1725,10 @@ async function importCtrlProphy(file,dept){
   for(let i=0;i<rows.length;i++){
     const r=rows[i],ede=digits(pick(r,'Exploitation')),sampleDate=parseFrenchDate(pick(r,'Date prélèvement')),camp=campaignFromDate(sampleDate);
     if(!ede||!sampleDate||!camp){rejected.push({row:i+2,reason:!ede?'EDE manquant':'Date de prélèvement manquante / invalide'});continue;}
+    const h=herdByEde(ede)||{};
+    if(!isEngagedHerd(h)){rejected.push({row:i+2,reason:`EDE ${ede} non engagé — résultat ignoré`,nonEngaged:true,ede});continue;}
     const tested=num(pick(r,'Nb analyses','Nb bovins prélevés')),positive=num(pick(r,'Nb analyses positives','Nb bovins positifs'));
-    const h=herdByEde(ede)||{},existing=currentCampaignRecord(ede,camp)||{};
+    const existing=currentCampaignRecord(ede,camp)||{};
     const screening=screeningCategoryValue(existing.screeningPlanned||h.currentCampaignScreening||h.screeningPlanned||'');
     const pop24=num(pick(r,'Nb bovins +24 mois')),pop2472=num(pick(r,'Nb bovins de 24 à 72 mois'));
     const pct24=num(pick(r,'Pourcentage animaux prélevés de +24 mois')),pct2472=num(pick(r,'Pourcentage animaux prélevés de 24 à 72 mois'));
@@ -1774,13 +1776,13 @@ async function importCtrlProphy(file,dept){
   await db.clear('analysisLots');if(keep.length||rawLots.length)await db.bulkPut('analysisLots',[...keep,...rawLots]);
   state.campaigns=await db.all('campaigns');state.analysisLots=await db.all('analysisLots');
   const campaigns=[...new Set(rawLots.map(x=>x.campaign))],edes=[...new Set(rawLots.map(x=>x.ede))];
-  return{kind:'ctrlProphy',fileName:file.name||'',dept:Number(dept),rowsRead:rows.length,imported:groupMap.size,importedRows:rawLots.length,rejected:rejected.length,rejectedRows:rejected,campaigns,edes,totalTested:rawLots.reduce((a,x)=>a+num(x.tested),0),totalPositive:rawLots.reduce((a,x)=>a+num(x.positive),0),multiPass:[...groupMap.values()].filter(g=>rawLots.filter(x=>x.ede===g.ede&&x.campaign===g.camp).length>1).map(g=>({ede:g.ede,campaign:g.camp,lots:rawLots.filter(x=>x.ede===g.ede&&x.campaign===g.camp).length,tested:g.tested,positive:g.positive}))};
+  return{kind:'ctrlProphy',fileName:file.name||'',dept:Number(dept),rowsRead:rows.length,imported:groupMap.size,importedRows:rawLots.length,rejected:rejected.length,rejectedRows:rejected,nonEngagedIgnored:rejected.filter(x=>x.nonEngaged).length,campaigns,edes,totalTested:rawLots.reduce((a,x)=>a+num(x.tested),0),totalPositive:rawLots.reduce((a,x)=>a+num(x.positive),0),multiPass:[...groupMap.values()].filter(g=>rawLots.filter(x=>x.ede===g.ede&&x.campaign===g.camp).length>1).map(g=>({ede:g.ede,campaign:g.camp,lots:rawLots.filter(x=>x.ede===g.ede&&x.campaign===g.camp).length,tested:g.tested,positive:g.positive}))};
 }
 function showCtrlProphyImportRecap_v1109(r){
   const camps=(r.campaigns||[]).join(' · ')||'—',edes=(r.edes||[]).join(', ')||'—';
   const rejected=(r.rejectedRows||[]).slice(0,10).map(x=>`Ligne ${x.row} : ${esc(x.reason)}`).join('<br>');
   const multi=(r.multiPass||[]).slice(0,10).map(x=>`${esc(x.ede)} : ${num(x.lots)} passages · ${num(x.tested)} dépistés · ${num(x.positive)} positif(s)`).join('<br>');
-  openModal(`<h2>Import Contrôle prophylaxie PTB terminé</h2><div class="grid kpi-grid"><div class="campaign-kpi"><span>Cheptels / prophylaxies</span><strong>${num(r.imported)}</strong></div><div class="campaign-kpi"><span>Lignes prises en compte</span><strong>${num(r.importedRows)}</strong></div><div class="campaign-kpi"><span>Bovins analysés cumulés</span><strong>${num(r.totalTested)}</strong></div><div class="campaign-kpi"><span>Positifs cumulés</span><strong>${num(r.totalPositive)}</strong></div><div class="campaign-kpi"><span>Lignes rejetées</span><strong>${num(r.rejected)}</strong></div></div><div class="notice"><b>Campagne(s) détectée(s) :</b> ${esc(camps)}<br><b>EDE importé(s) :</b> ${esc(edes)}</div><div class="success-box">Toutes les lignes d’un même cheptel sont conservées comme passages distincts et cumulées pour le résultat de campagne.</div>${multi?`<div class="notice"><b>Prophylaxies réalisées en plusieurs passages :</b><br>${multi}</div>`:''}${rejected?`<div class="notice warning"><b>Lignes non importées :</b><br>${rejected}</div>`:''}<div class="actions"><button class="primary" id="ctrlProphyImportRecapClose">OK</button></div>`);
+  openModal(`<h2>Import Contrôle prophylaxie PTB terminé</h2><div class="grid kpi-grid"><div class="campaign-kpi"><span>Cheptels / prophylaxies</span><strong>${num(r.imported)}</strong></div><div class="campaign-kpi"><span>Lignes prises en compte</span><strong>${num(r.importedRows)}</strong></div><div class="campaign-kpi"><span>Bovins analysés cumulés</span><strong>${num(r.totalTested)}</strong></div><div class="campaign-kpi"><span>Positifs cumulés</span><strong>${num(r.totalPositive)}</strong></div><div class="campaign-kpi"><span>Lignes rejetées</span><strong>${num(r.rejected)}</strong></div><div class="campaign-kpi"><span>Non engagés ignorés</span><strong>${num(r.nonEngagedIgnored)}</strong></div></div><div class="notice"><b>Campagne(s) détectée(s) :</b> ${esc(camps)}<br><b>EDE importé(s) :</b> ${esc(edes)}</div><div class="success-box">Toutes les lignes d’un même cheptel sont conservées comme passages distincts et cumulées pour le résultat de campagne.</div>${multi?`<div class="notice"><b>Prophylaxies réalisées en plusieurs passages :</b><br>${multi}</div>`:''}${rejected?`<div class="notice warning"><b>Lignes non importées :</b><br>${rejected}</div>`:''}<div class="actions"><button class="primary" id="ctrlProphyImportRecapClose">OK</button></div>`);
   const b=$('#ctrlProphyImportRecapClose');if(b)b.onclick=closeModal;
 }
 
@@ -4980,3 +4982,33 @@ views.memo=function(){return memoViewHTML()};
 - Les populations prévues ne sont pas additionnées entre lignes ; elles sont reprises comme population de référence.
 - Le récapitulatif d’import indique les cheptels ayant plusieurs passages et leur total cumulé.
 ===== fin v1.2.110 ===== */
+
+
+/* ===== v1.2.111 — file de traitement engagés uniquement + priorités couleur ===== */
+function ptbPriorityVisualV111(a){
+  const h=herdByEde(a?.ede)||{},c=currentCampaignRecord(a?.ede,state.campaign)||{};
+  const mode=norm(effectiveHerdMode(h,c)||h.mode||'');
+  const assain=mode.includes('assain');
+  const nonNeg=num(a?.positive)>0||num(a?.doubtful)>0||num(a?.hemolyzed)>0||num(a?.uninterpretable)>0;
+  if(assain&&nonNeg)return{cls:'ptb-assain-positive',label:'Assainissement · non négatif',badge:'orange'};
+  if(!assain&&nonNeg)return{cls:'ptb-guarantee-positive',label:'Garantie · non négatif',badge:'red'};
+  if(assain)return{cls:'ptb-assain-negative',label:'Assainissement · négatif',badge:'green'};
+  return{cls:'ptb-guarantee-negative',label:'Garantie · négatif',badge:'yellow'};
+}
+function priorityListV111(){
+  const rows=campaignEffectiveRows().map(c=>c.analysis).filter(a=>a&&!a.isHistorical&&a.status!=='TRAITÉ'&&isEngagedHerd(herdByEde(a.ede)||{})).sort((a,b)=>{
+    const va=ptbPriorityVisualV111(a),vb=ptbPriorityVisualV111(b),rank={"ptb-guarantee-positive":1,"ptb-assain-positive":2,"ptb-guarantee-negative":3,"ptb-assain-negative":4};
+    return (rank[va.cls]||9)-(rank[vb.cls]||9)||String(herdByEde(a.ede)?.name||a.ede).localeCompare(String(herdByEde(b.ede)?.name||b.ede),'fr');
+  });
+  const base=rows.length?`<div class="priority-legend-v111"><span class="legend-chip guarantee-positive">Garantie non négatif</span><span class="legend-chip assain-positive">Assainissement non négatif</span><span class="legend-chip guarantee-negative">Garantie négatif</span><span class="legend-chip assain-negative">Assainissement négatif</span></div><div class="priority-list">${rows.map(a=>{const p=managementProposal(a.ede,a),v=ptbPriorityVisualV111(a),badge=a.positive>0?`${a.positive} positif(s)`:'Résultat à valider',meta=`EDE ${esc(a.ede)} · ${a.tested} dépistés · ${a.negative} négatifs · ${fmtDate(a.last)} · ${esc(p.caseRef)}`;return`<div class="priority-item ${v.cls}"><div class="priority-bar"></div><div class="priority-body"><div class="priority-title"><span>${esc(herdByEde(a.ede)?.name||a.ede)}</span><span class="badge ${v.badge}">${badge}</span><span class="priority-mode-label">${esc(v.label)}</span></div><div class="priority-meta">${meta}</div><div class="mini">${esc(p.qualification)} · N+1 : ${esc(p.nextScreening)}</div></div><div class="priority-action"><button class="primary" data-herd="${esc(a.ede)}">Ouvrir</button></div></div>`}).join('')}</div>`:'<div class="empty-state">Aucun dossier nécessitant un traitement.</div>';
+  const xs=sigalInterventionCrossChecks().filter(x=>isEngagedHerd(x.herd||herdByEde(x.ede)||{}));
+  const extra=xs.length?`<div class="priority-list">${xs.map(x=>`<div class="priority-item ptb-sigal-check"><div class="priority-bar"></div><div class="priority-body"><div class="priority-title"><span>${esc(x.herd?.name||x.ede)}</span><span class="badge ${x.intermediate?'yellow':'orange'}">${esc(x.intermediate?'Prophy faite · année intermédiaire':'PTB absente AGDS')}</span></div><div class="priority-meta">EDE ${esc(x.ede)} · prophylaxie générale retrouvée dans SIGAL · aucun résultat PTB retrouvé dans AGDS pour ${esc(state.campaign)}</div><div class="mini">${esc(x.detail)}</div></div><div class="priority-action"><button class="primary" data-herd="${esc(x.ede)}">Ouvrir</button></div></div>`).join('')}</div>`:'';
+  return extra+base;
+}
+priorityList=priorityListV111;
+views.todo=function(){
+  const engagedSet=new Set(engagedHerds().map(h=>String(h.ede)));
+  const all=campaignEffectiveRows().map(c=>c.analysis).filter(a=>a&&engagedSet.has(String(a.ede))),oopEdes=new Set(state.herds.filter(h=>isEngagedHerd(h)&&activeOutOfProphyPositive(h.ede,state.campaign)).map(h=>String(h.ede))),importOpen=new Set(all.filter(x=>!x.isHistorical&&x.status!=='TRAITÉ').map(x=>String(x.ede))),sigalOpen=new Set(sigalInterventionCrossChecks().filter(x=>engagedSet.has(String(x.ede))).map(x=>String(x.ede))),pos=new Set([...all.filter(x=>!x.isHistorical&&x.positive>0&&x.status!=='TRAITÉ').map(x=>String(x.ede)),...oopEdes]).size,todo=new Set([...importOpen,...oopEdes,...sigalOpen]).size,treated=all.filter(x=>x.isHistorical||x.status==='TRAITÉ').length,histOnly=all.filter(x=>x.isHistorical).length;
+  return pageHead('À traiter',`Priorités - campagne ${esc(state.campaign)}`,`<button class="primary" data-go="imports">Importer des résultats</button>`)+`<div class="grid kpi-grid">${kpi('Résultats reçus',all.length,`${engagedHerds().length} engagés`)}${kpi('À traiter',todo,'dossiers ouverts')}${kpi('Positifs à traiter',pos,'résultats importés non clôturés')}${kpi('Traités / clôturés',treated,'validés ou repris de l’historique')}</div>${sigalOpen.size?`<div class="card"><div class="help"><b>Croisement SIGAL / AGDS :</b> ${sigalOpen.size} cheptel(s) engagés ont une prophylaxie générale retrouvée dans SIGAL mais pas de prophylaxie PTB retrouvée dans le contrôle AGDS.</div></div>`:''}${histOnly&&state.analysisLots.filter(x=>x.campaign===state.campaign&&engagedSet.has(String(x.ede))).length===0?`<div class="card"><div class="help"><b>Information :</b> ${histOnly} résultat(s) sont actuellement lus depuis l’historique de campagne.</div></div>`:''}${motherDescendanceAlertsHTML()}<div class="card"><h2>File de traitement</h2><p class="help"><b>Uniquement les éleveurs engagés.</b> Priorité couleur : Garantie non négatif = rouge · Assainissement non négatif = orange · Garantie négatif = jaune · Assainissement négatif = vert pâle.</p>${priorityList()}</div>`;
+};
+/* ===== fin v1.2.111 ===== */
