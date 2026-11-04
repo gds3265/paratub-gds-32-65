@@ -1,5 +1,5 @@
-/* Paratuberculose GDS 32-65 v1.2.115 — PWA multi-support */
-const APP_VERSION='1.2.115';
+/* Paratuberculose GDS 32-65 v1.2.116 — PWA multi-support */
+const APP_VERSION='1.2.116';
 const DB_NAME='ptb_gds_32_65';
 const DB_VERSION=1;
 const STORES=['herds','campaigns','nonnegatives','descendants','introductions','animals','analysisLots','analysisTreatments','meta'];
@@ -5061,3 +5061,70 @@ views.todo=function(){
 - Base v1.2.111 conservée : uniquement cheptels engagés dans la file de traitement et couleurs de priorité.
 - Réintégration du détail et de la modification manuelle des passages sans régression.
 ===== fin v1.2.115 ===== */
+
+
+/* ===== v1.2.116 — clôture directe file de traitement + préremplissage Assainissement ===== */
+function assainissementClosureSummaryV116(ede){
+  const h=herdByEde(ede)||{},c=currentCampaignRecord(ede,state.campaign)||{};
+  const agds=String(h.qualificationAgds||h.currentQualification||c.status||'').trim();
+  const sigal=String(h.qualificationSigalCurrent||h.qualificationNational||'').trim();
+  const status=String(h.statusOverride||c.status||'Assainissement').trim();
+  return {agds,sigal,status,next:'>24 mois'};
+}
+
+function openAssainissementQuickClosureV116(ede){
+  if(!ensureWrite())return;
+  const h=herdByEde(ede)||{},a=effectiveAnalysisForHerd(ede),t=state.analysisTreatments.find(x=>x.id===key(String(ede),state.campaign))||a?.treatment||{},s=assainissementClosureSummaryV116(ede);
+  const nonNeg=num(a?.positive)+num(a?.doubtful)+num(a?.hemolyzed)+num(a?.uninterpretable);
+  openModal(`<h2>Traité / clôturer — ${esc(h.name||ede)}</h2>
+    <div class="notice"><b>Assainissement :</b> maintien du cheptel en Assainissement. Les qualifications existantes ne sont pas modifiées. Pour N+1, la programmation est préremplie sur <b>tous les bovins ≥24 mois – sérologie individuelle</b>.</div>
+    <div class="form-grid">
+      <div class="field"><label>Date d’actualisation</label><input id="assCloseDateV116" class="short-date" value="${esc(shortDateValue(t.treatmentDate||today()))}" placeholder="JJMMAA"></div>
+      <div class="field"><label>Mode N+1</label><input value="Assainissement" readonly></div>
+      <div class="field"><label>Qualification AGDS conservée</label><input value="${esc(s.agds||'Inchangée')}" readonly></div>
+      <div class="field"><label>Qualification SIGAL conservée</label><input value="${esc(s.sigal||'Inchangée')}" readonly></div>
+      <div class="field"><label>Animaux à dépister N+1</label><input value="Tous bovins ≥24 mois – sérologie individuelle" readonly></div>
+      <div class="field"><label>Non négatifs de cette prophylaxie</label><input value="${nonNeg}" readonly></div>
+      <div class="field full"><label>Commentaire</label><textarea id="assCloseCommentV116">${esc(t.comment||'')}</textarea></div>
+    </div>
+    <div class="actions"><button class="primary" id="saveAssCloseV116">Valider / clôturer</button></div>`);
+  bindShortDateInputs($('#modalBody'));
+  $('#saveAssCloseV116').onclick=async()=>{
+    const treatmentDate=readShortDate('#assCloseDateV116',{required:true,label:'Date d’actualisation'});if(treatmentDate===null)return;
+    const tr={...t,id:key(String(ede),state.campaign),ede:String(ede),campaign:state.campaign,treatmentDate,qualificationUpdated:true,positivesManaged:true,comment:$('#assCloseCommentV116').value.trim(),updatedAt:new Date().toISOString(),closureMode:'assainissement_auto_v116'};
+    await db.put('analysisTreatments',tr);state.analysisTreatments=await db.all('analysisTreatments');
+    const herd={...h,mode:'Assainissement',nextScreeningOverride:'>24 mois',nextScreeningManual:false,lastUpdatedAt:new Date().toISOString(),lastUpdatedReason:'Assainissement : prophylaxie traitée, qualifications inchangées, N+1 >24 mois'};
+    await db.put('herds',herd);state.herds=await db.all('herds');
+    const next=nextCampaign(state.campaign),existingNext=currentCampaignRecord(ede,next);
+    if(existingNext){
+      await db.put('campaigns',{...existingNext,mode:'Assainissement',screeningPlanned:'>24 mois',intermediateYear:false});
+      state.campaigns=await db.all('campaigns');
+    }
+    await touchHerd(ede,'Prophylaxie Assainissement traitée / clôturée');closeModal();render();toast('Prophylaxie clôturée · Assainissement maintenu · N+1 >24 mois');
+  };
+}
+
+function openTreatmentClosureFromTodoV116(ede){
+  const h=herdByEde(ede)||{};
+  if(isAssainissement(h))return openAssainissementQuickClosureV116(ede);
+  return openAnalysisValidation(ede);
+}
+
+function enhanceTodoCloseButtonsV116(){
+  if(state.view!=='todo')return;
+  $$('.priority-item').forEach(card=>{
+    const action=card.querySelector('.priority-action'),open=action?.querySelector('[data-herd]');
+    const ede=open?.dataset?.herd;if(!action||!ede||action.querySelector('.todo-close-v116'))return;
+    const a=effectiveAnalysisForHerd(ede);if(!a||a.isHistorical||a.status==='TRAITÉ')return;
+    const b=document.createElement('button');b.type='button';b.className='ghost todo-close-v116';b.textContent='Traité / clôturer';
+    b.onclick=e=>{e.preventDefault();e.stopPropagation();openTreatmentClosureFromTodoV116(ede)};
+    action.appendChild(b);
+  });
+}
+const bindView_v116_base=bindView;
+bindView=function(){bindView_v116_base();enhanceTodoCloseButtonsV116();};
+
+const memoViewHTML_v116_base=memoViewHTML;
+memoViewHTML=function(){return memoViewHTML_v116_base()+`<div class="card"><h2>Clôture de la file de traitement</h2><p>Chaque prophylaxie de la file « À traiter » dispose d’un bouton <b>Traité / clôturer</b>. En Assainissement, la clôture conserve automatiquement les qualifications existantes, actualise la date et programme N+1 sur <b>tous les bovins ≥24 mois – sérologie individuelle</b>. Une saisie manuelle déjà faite reste prioritaire.</p></div>`;};
+views.memo=function(){return memoViewHTML()};
+/* ===== fin v1.2.116 ===== */
