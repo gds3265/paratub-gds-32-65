@@ -1,5 +1,5 @@
-/* Paratuberculose GDS 32-65 v1.2.117 — PWA multi-support */
-const APP_VERSION='1.2.117';
+/* Paratuberculose GDS 32-65 v1.2.118 — PWA multi-support */
+const APP_VERSION='1.2.118';
 const DB_NAME='ptb_gds_32_65';
 const DB_VERSION=1;
 const STORES=['herds','campaigns','nonnegatives','descendants','introductions','animals','analysisLots','analysisTreatments','meta'];
@@ -5236,3 +5236,109 @@ const memoViewHTML_v117_base=memoViewHTML;
 memoViewHTML=function(){return memoViewHTML_v117_base()+`<div class="card"><h2>Descendant devenu non négatif</h2><p>Si un bovin suivi comme descendant devient lui-même <b>positif, douteux ou non négatif</b>, Paratu signale le lien au moment de la saisie puis arrête automatiquement son suivi descendant / EXCME. La ligne reste visible en gris avec la mention <b>« Suivi repris en non négatif »</b>. Tant que le bovin est compté comme non négatif, il ne remonte plus dans les alertes descendants ni dans Contrôle AGDS.</p></div>`};
 views.memo=function(){return memoViewHTML()};
 /* ===== fin v1.2.117 ===== */
+
+
+/* ===== v1.2.118 — recentrage sur statut / prophylaxie / non négatifs =====
+- Les données introductions / descendants / EXCIN / EXCME sont conservées en base et dans les sauvegardes.
+- Elles ne génèrent plus d'alertes, de tâches de campagne ni de blocs actifs sur la fiche éleveur.
+- L'écran Imports est recentré sur BO2, prophylaxie PTB, analyses exploitation et SIGAL.
+- La PCR d'un non négatif peut être explicitement enregistrée « En attente ».
+===== */
+
+/* La campagne ne doit plus être pilotée par les clôtures EXCIN / EXCME. */
+const campaignAction_v118_base=campaignAction;
+campaignAction=function(c){
+  const r=campaignAction_v118_base(c);
+  if(r?.key!=='tracking')return r;
+  const h=herdByEde(c?.ede);
+  if(isIntermediateCampaign(c,h))return{key:'intermediate',label:'Rien à faire · année intermédiaire',cls:'action-ok'};
+  return{key:'done',label:'Rien à faire',cls:'action-ok'};
+};
+
+campaignKpiHTML=function(rows){
+  const k=campaignKpiCounts(rows);
+  return `<div class="campaign-kpis"><button class="campaign-kpi" data-campaign-filter="missing"><strong>${k.missing}</strong><span>Résultats non reçus</span></button><button class="campaign-kpi" data-campaign-filter="todo"><strong>${k.todo}</strong><span>Résultats à valider</span></button><button class="campaign-kpi alert" data-campaign-filter="positive"><strong>${k.positive}</strong><span>Positifs à traiter</span></button><button class="campaign-kpi" data-campaign-filter="intermediate"><strong>${k.intermediate}</strong><span>Années intermédiaires</span></button><button class="campaign-kpi" data-campaign-filter="done"><strong>${k.done}</strong><span>Sans action</span></button></div>`;
+};
+
+const campaignsView_v118_base=views.campaigns;
+views.campaigns=function(){
+  return campaignsView_v118_base().replace('<option value="tracking">Clôture AGDS</option>','');
+};
+
+/* À traiter = uniquement prophylaxie, qualification et résultats non négatifs. */
+views.todo=function(){
+  const engagedSet=new Set(engagedHerds().map(h=>String(h.ede)));
+  const all=campaignEffectiveRows().map(c=>c.analysis).filter(a=>a&&engagedSet.has(String(a.ede)));
+  const oopEdes=new Set(state.herds.filter(h=>isEngagedHerd(h)&&activeOutOfProphyPositive(h.ede,state.campaign)).map(h=>String(h.ede)));
+  const importOpen=new Set(all.filter(x=>!x.isHistorical&&x.status!=='TRAITÉ').map(x=>String(x.ede)));
+  const sigalOpen=new Set(sigalInterventionCrossChecks().filter(x=>engagedSet.has(String(x.ede))).map(x=>String(x.ede)));
+  const pos=new Set([...all.filter(x=>!x.isHistorical&&x.positive>0&&x.status!=='TRAITÉ').map(x=>String(x.ede)),...oopEdes]).size;
+  const todo=new Set([...importOpen,...oopEdes,...sigalOpen]).size;
+  const treated=all.filter(x=>x.isHistorical||x.status==='TRAITÉ').length;
+  const histOnly=all.filter(x=>x.isHistorical).length;
+  return pageHead('À traiter',`Statuts, prophylaxie et résultats - campagne ${esc(state.campaign)}`,`<button class="primary" data-go="imports">Importer des résultats</button>`)+
+  `<div class="grid kpi-grid">${kpi('Résultats reçus',all.length,`${engagedHerds().length} engagés`)}${kpi('À traiter',todo,'dossiers statut / prophylaxie')}${kpi('Positifs à traiter',pos,'résultats non clôturés')}${kpi('Traités / clôturés',treated,'validés ou historiques')}</div>`+
+  `${sigalOpen.size?`<div class="card"><div class="help"><b>Croisement SIGAL / AGDS :</b> ${sigalOpen.size} cheptel(s) engagés ont une prophylaxie générale retrouvée dans SIGAL mais pas de prophylaxie PTB retrouvée dans le contrôle AGDS.</div></div>`:''}`+
+  `${histOnly&&state.analysisLots.filter(x=>x.campaign===state.campaign&&engagedSet.has(String(x.ede))).length===0?`<div class="card"><div class="help"><b>Information :</b> ${histOnly} résultat(s) sont lus depuis l’historique de campagne.</div></div>`:''}`+
+  `<div class="card"><h2>File de traitement</h2><p class="help"><b>Uniquement les éleveurs engagés.</b> Cette file ne contient plus les introductions, descendants, EXCIN ou EXCME. Elle sert uniquement à la prophylaxie, aux qualifications et aux résultats non négatifs.</p>${priorityList()}</div>`;
+};
+
+/* Imports quotidiens simplifiés. Les anciens imports animaux/suivis restent compatibles dans le code
+   mais ne sont plus proposés dans l'interface afin d'éviter une double gestion avec AGDS. */
+views.imports=function(){
+  const hc=state.meta.historyCounts||{};
+  const d=sigalInterventionImportData(),info=(String(d.campaign)===String(state.campaign)&&d.rows?.length)?`<p class="help"><b>Dernier import SIGAL :</b> ${esc(d.sourceFile||'')} · ${(d.rows||[]).length} ligne(s) · campagne ${esc(d.campaign)}.</p>`:'';
+  return pageHead('Imports','Uniquement les fichiers utiles au statut et à la prophylaxie')+
+  `<div class="card"><h2>1. Campagne de prophylaxie</h2><p class="help">Le contrôle prophylaxie PTB est la source principale. L’export analyses exploitation complète le détail si nécessaire.</p><div class="grid split"><div>${importCard('ctrlProphy32','Contrôle prophylaxie PTB 32','Source principale : effectif à dépister, réalisation, résultats et qualification.','.csv')}${importCard('analysis32','Analyses exploitation 32','Complément pour le détail des lots d’analyses.','.csv')}</div><div>${importCard('ctrlProphy65','Contrôle prophylaxie PTB 65','Source principale : effectif à dépister, réalisation, résultats et qualification.','.csv')}${importCard('analysis65','Analyses exploitation 65','Complément pour le détail des lots d’analyses.','.csv')}</div></div></div>`+
+  `<div class="card"><h2>2. SIGAL — réalisation de la prophylaxie</h2><p class="help">Permet de confirmer qu’une prophylaxie générale a bien été réalisée et de croiser avec la PTB attendue dans AGDS.</p>${importCard('sigalInterventions','SIGAL — résultats sur intervention','À utiliser pour le croisement prophylaxie réalisée / résultat PTB attendu.','.xlsx,.xls,.csv')}${info}</div>`+
+  `<div class="card"><h2>3. Base cheptels / vétérinaires</h2><p class="help">À importer seulement quand tu veux actualiser les coordonnées, communes ou vétérinaires.</p><div class="grid split"><div>${importCard('bo232','BO2 32','Mise à jour de la base cheptels du Gers.','.csv,.xlsx,.xls')}</div><div>${importCard('bo265','BO2 65','Mise à jour de la base cheptels des Hautes-Pyrénées.','.csv,.xlsx,.xls')}</div></div></div>`+
+  `<details class="card"><summary style="cursor:pointer;font-weight:700">Historique initial / dépannage</summary><div style="margin-top:12px"><p class="help">L’historique reste intégré à l’application. Cette action n’est utile qu’en cas de base vide ou de restauration.</p><p class="help">Référence intégrée : ${hc.herds||193} engagés historiques · ${hc.campaigns||1959} campagnes · ${hc.nonnegatives||2165} non négatifs.</p><button class="ghost" id="btnImportBundled">Restaurer l’historique initial complet</button></div></details>`+
+  `<div class="card info-box"><b>Introductions et descendants :</b> les données déjà enregistrées sont conservées dans la base et dans les sauvegardes, mais leur suivi opérationnel est désormais laissé à AGDS. Aucun import EXCIN / EXCME n’est demandé dans le fonctionnement courant.</div>`;
+};
+
+/* Fiche éleveur allégée après rendu : on conserve Situation, Analyses, Non négatifs et Historique. */
+function simplifyHerdDetailV118(){
+  if(state.view!=='herdDetail')return;
+  document.querySelectorAll('.herd-kpi[data-herd-target="desc"],.herd-kpi[data-herd-target="intro"],.section-nav a[href="#desc"],.section-nav a[href="#intro"],#desc,#intro').forEach(el=>el.remove());
+  const q=document.querySelector('.quick-followup');
+  if(q&&q.children.length>=3){
+    const last=q.children[2];
+    if(/Suivis animaux/i.test(last.textContent||''))last.remove();
+  }
+}
+const bindView_v118_base=bindView;
+bindView=function(){bindView_v118_base();simplifyHerdDetailV118();};
+
+/* PCR : possibilité d'enregistrer le dossier pendant l'attente du résultat. */
+const openNNForm_v118_base=openNNForm;
+openNNForm=function(defaultEde='',editId=''){
+  openNNForm_v118_base(defaultEde,editId);
+  const sel=$('#nnPcr');
+  if(sel&&!Array.from(sel.options).some(o=>o.value==='En attente')){
+    const opt=document.createElement('option');opt.value='En attente';opt.textContent='En attente';
+    if(sel.options.length>1)sel.insertBefore(opt,sel.options[1]);else sel.appendChild(opt);
+  }
+  const rec=editId?state.nonnegatives.find(x=>String(x.id)===String(editId)):null;
+  if(sel&&rec?.pcrResult==='En attente')sel.value='En attente';
+  const btn=$('#saveNN');if(!btn||typeof btn.onclick!=='function')return;
+  const original=btn.onclick;
+  btn.onclick=async function(e){
+    const pcrSel=$('#nnPcr'),sero=String($('#nnRes')?.value||'');
+    if(pcrSel&&!pcrSel.value&&['Positif','Douteux','Non négatif'].includes(sero))pcrSel.value='En attente';
+    const pending=pcrSel?.value==='En attente';
+    const ede=String($('#nnEde')?.value||'').trim(),animalId=digits($('#nnAnimal')?.value||'');
+    await original.call(this,e);
+    if(!pending||!$('#modal')?.hidden)return;
+    const candidates=(state.nonnegatives||[]).filter(n=>String(n.ede||'')===ede&&String(n.animalId||'')===String(animalId));
+    const nn=candidates.sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')))[0];
+    if(!nn)return;
+    const upd={...nn,pcrResult:'En attente',followupStatus:'PCR en attente'};
+    await db.put('nonnegatives',upd);state.nonnegatives=await db.all('nonnegatives');
+    render();toast('Non négatif enregistré · PCR en attente');
+  };
+};
+
+const memoViewHTML_v118_base=memoViewHTML;
+memoViewHTML=function(){return memoViewHTML_v118_base()+`<div class="card"><h2>v1.2.118 — recentrage du logiciel</h2><p>Paratu est recentré sur <b>statut, qualification, prophylaxie, taux de réalisation et résultats non négatifs</b>. Les données historiques introductions / descendants restent stockées mais ne génèrent plus de tâches ni d’alertes. Les imports courants EXCIN / EXCME sont retirés de l’écran Imports. Un résultat PCR peut désormais être enregistré comme <b>En attente</b>.</p></div>`;};
+views.memo=function(){return memoViewHTML()};
+/* ===== fin v1.2.118 ===== */
